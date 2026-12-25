@@ -125,6 +125,7 @@ pub struct SettingsDialog {
     merge_tool: ExternalTool,
     terminal: ExternalTool,
     git_path: String,
+    lore_path: String,
     identity_task: Option<Task<Identity>>,
     identity_loaded: Option<Identity>,
     identity: Identity,
@@ -154,6 +155,7 @@ impl SettingsDialog {
             merge_tool: ExternalTool::default(),
             terminal: ExternalTool::default(),
             git_path: String::new(),
+            lore_path: String::new(),
             identity_task: None,
             identity_loaded: None,
             identity: Identity::default(),
@@ -189,11 +191,13 @@ impl SettingsDialog {
         self.diff_tool = s.external_diff_tool.clone().unwrap_or_default();
         self.merge_tool = s.external_merge_tool.clone().unwrap_or_default();
         self.terminal = s.terminal.clone().unwrap_or_default();
-        self.git_path = s
-            .git_path
-            .as_ref()
-            .map(|p| p.display().to_string())
-            .unwrap_or_default();
+        let text = |p: &Option<PathBuf>| {
+            p.as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default()
+        };
+        self.git_path = text(&s.git_path);
+        self.lore_path = text(&s.lore_path);
         self.keys = Keymap::from_overrides(&s.keymap).bindings().to_vec();
         self.styles = gk_settings::style::list();
         self.draft = Some(s);
@@ -258,6 +262,8 @@ impl SettingsDialog {
         dst.terminal = tool(&self.terminal);
         let gp = self.git_path.trim();
         dst.git_path = (!gp.is_empty()).then(|| gp.into());
+        let lp = self.lore_path.trim();
+        dst.lore_path = (!lp.is_empty()).then(|| lp.into());
     }
 }
 
@@ -595,6 +601,17 @@ impl AppDialog for SettingsDialog {
                                         }
                                     });
                                     ui.end_row();
+                                    ui.label("Lore executable:");
+                                    ui.horizontal(|ui| {
+                                        ui.add(egui::TextEdit::singleline(&mut self.lore_path).desired_width(260.0).hint_text("own copy, else from PATH"));
+                                        let picker = if cfg!(windows) { rfd::FileDialog::new().add_filter("lore", &["exe"]) } else { rfd::FileDialog::new() };
+                                        if ui.button("Browse…").clicked()
+                                            && let Some(p) = picker.pick_file()
+                                        {
+                                            self.lore_path = p.display().to_string();
+                                        }
+                                    });
+                                    ui.end_row();
                                     ui.label("Updates:");
                                     ui.checkbox(&mut d.check_updates, "Check for updates automatically");
                                     ui.end_row();
@@ -622,6 +639,11 @@ impl AppDialog for SettingsDialog {
                                 let gp = self.git_path.trim();
                                 if !gp.is_empty() && !std::path::Path::new(gp).is_file() {
                                     error(ui, "Git executable not found.");
+                                    ctl.invalid();
+                                }
+                                let lp = self.lore_path.trim();
+                                if !lp.is_empty() && !std::path::Path::new(lp).is_file() {
+                                    error(ui, "Lore executable not found.");
                                     ctl.invalid();
                                 }
                             }

@@ -3,11 +3,13 @@
 use super::AppDialog;
 use super::common::*;
 use crate::app::{Action, Shared};
+use crate::lore::signin::{SignIn, Step};
 use egui::{Context, RichText};
 use gk_cli::{CancelToken, Line};
 use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 fn default_parent(shared: &Shared) -> String {
     shared
@@ -62,6 +64,100 @@ fn dir_is_empty(p: &Path) -> bool {
 
 // ---------------------------------------------------------------- clone
 
+/// What a Lore clone was asked to do, to do it again after a login.
+#[derive(Clone)]
+struct LoreClone {
+    url: String,
+    dest: PathBuf,
+    branch: Option<String>,
+    identity: Option<String>,
+}
+
+struct LoreRetry {
+    clone: LoreClone,
+    /// The server refused it for want of a login.
+    refused: Arc<AtomicBool>,
+    /// The user was asked to log in.
+    asked: bool,
+}
+
+impl LoreClone {
+    /// `again` = after a login: a server that still refuses gets reported.
+    fn start(self, ctx: &Context, log: gk_cli::CommandLog, again: bool) -> CloneJob {
+        let created = !self.dest.exists();
+        let parent = self.dest.parent().unwrap_or(&self.dest);
+        let lore = gk_lore::Lore::new(parent, log);
+        let cancel = CancelToken::new();
+        let lines: Arc<Mutex<Vec<String>>> = Arc::default();
+        let refused = Arc::new(AtomicBool::new(false));
+        let (c2, l2, r2, ctx2, me) = (
+            cancel.clone(),
+            lines.clone(),
+            refused.clone(),
+            ctx.clone(),
+            self.clone(),
+        );
+        let task = Task::spawn(ctx, move || {
+            lore.clone_repo(
+                &me.url,
+                &me.dest,
+                me.branch.as_deref(),
+                me.identity.as_deref(),
+                &c2,
+                &mut |e| {
+                    if let Some(t) = gk_lore::event::progress_text(e) {
+                        // Only the latest progress line is of interest.
+                        *l2.lock() = vec![t];
+                        ctx2.request_repaint();
+                    }
+                },
+            )
+            .map_err(|e| {
+                let login = e
+                    .downcast_ref::<gk_lore::LoreError>()
+                    .is_some_and(gk_lore::LoreError::not_authenticated);
+                r2.store(login, Ordering::SeqCst);
+                format!("{e:#}")
+            })
+        });
+        CloneJob {
+            url: self.url.clone(),
+            dest: self.dest.clone(),
+            created,
+            cancel,
+            lines,
+            task,
+            lore: Some(LoreRetry {
+                clone: self,
+                refused,
+                asked: again,
+            }),
+            error: None,
+            finished: false,
+        }
+    }
+}
+
+/// The login a clone waits for.
+pub struct CloneLogin {
+    signin: SignIn,
+    clone: LoreClone,
+}
+
+impl AppDialog for CloneLogin {
+    fn show(&mut self, ctx: &Context, shared: &mut Shared) -> bool {
+        match self.signin.show(ctx) {
+            Step::Open => true,
+            Step::Cancelled => false,
+            Step::Done(_) => {
+                let job = self.clone.clone().start(ctx, shared.log.clone(), true);
+                shared.actions.push(Action::StartClone(Box::new(job)));
+                false
+            }
+        }
+    }
+}
+
 /// A clone running in the background (not a modal): the app shows its
 /// progress in a floating panel, the user keeps working, and the new
 /// repository opens as a tab when it finishes.
@@ -74,7 +170,7 @@ pub struct CloneJob {
     lines: Arc<Mutex<Vec<String>>>,
     task: Task<Result<(), String>>,
     /// lore keeps a clone it could not finish; git removes it, unless killed.
-    lore: bool,
+    lore: Option<LoreRetry>,
     /// Final error (or "cancelled"), once failed.
     pub error: Option<String>,
     finished: bool,
@@ -92,7 +188,7 @@ impl CloneJob {
             Ok(()) => Ok(self.dest.clone()),
             Err(e) => {
                 let cancelled = self.cancel.is_cancelled();
-                if (cancelled || self.lore) && self.created && self.dest.is_dir() {
+                if (cancelled || self.lore.is_some()) && self.created && self.dest.is_dir() {
                     let _ = std::fs::remove_dir_all(&self.dest);
                 }
                 let e = if cancelled {
@@ -103,6 +199,37 @@ impl CloneJob {
                 self.error = Some(e.clone());
                 Err(e)
             }
+        })
+    }
+
+    /// Failed for want of a login the user was not asked for yet.
+    pub fn wants_login(&self) -> bool {
+        self.login_refused() && self.lore.as_ref().is_some_and(|l| !l.asked)
+    }
+
+    /// Failed for want of a login.
+    pub fn login_refused(&self) -> bool {
+        self.finished
+            && self
+                .lore
+                .as_ref()
+                .is_some_and(|l| l.refused.load(Ordering::SeqCst))
+    }
+
+    pub fn ask_login_again(&mut self) {
+        if let Some(l) = &mut self.lore {
+            l.asked = false;
+        }
+    }
+
+    /// The dialog for [`CloneJob::wants_login`], once.
+    pub fn login_dialog(&mut self, log: &gk_cli::CommandLog) -> Option<CloneLogin> {
+        let l = self.lore.as_mut()?;
+        l.asked = true;
+        let what = format!("Cloning {}", l.clone.dest.file_name()?.to_string_lossy());
+        Some(CloneLogin {
+            signin: SignIn::new(&l.clone.url, Some(what), log.clone()),
+            clone: l.clone.clone(),
         })
     }
 
@@ -174,50 +301,8 @@ pub struct CloneRepo {
     branch: String,
     /// Lore: the name revisions are committed with.
     identity: String,
-    /// Lore: a login started from the dialog.
-    login: Option<LoreLogin>,
-}
-
-/// `lore login` running in the background, and what it said.
-struct LoreLogin {
-    cancel: CancelToken,
-    text: Arc<Mutex<String>>,
-    task: Task<Result<String, String>>,
-    done: Option<Result<String, String>>,
-}
-
-impl Drop for LoreLogin {
-    fn drop(&mut self) {
-        self.cancel.cancel();
-    }
-}
-
-impl LoreLogin {
-    fn start(ctx: &Context, url: String, shared: &Shared) -> Self {
-        let cancel = CancelToken::new();
-        let text: Arc<Mutex<String>> = Arc::default();
-        let lore = gk_lore::Lore::new(std::env::temp_dir(), shared.log.clone());
-        let (c, t, ctx2) = (cancel.clone(), text.clone(), ctx.clone());
-        let task = Task::spawn(ctx, move || {
-            let r = lore.login(Some(&url), &c, &mut |e| {
-                if e.is("authUrl") {
-                    *t.lock() = gk_lore::event::login_text(e);
-                    ctx2.request_repaint();
-                }
-            });
-            match r {
-                Ok(Some(user)) => Ok(format!("Logged in as {user}")),
-                Ok(None) => Ok("Logged in".into()),
-                Err(e) => Err(format!("{e:#}")),
-            }
-        });
-        Self {
-            cancel,
-            text,
-            task,
-            done: None,
-        }
-    }
+    /// Whether there is a lore program, as of so many copies installed.
+    lore_found: Option<(u64, bool)>,
 }
 
 impl CloneRepo {
@@ -235,85 +320,20 @@ impl CloneRepo {
             submodules: true,
             branch: String::new(),
             identity: String::new(),
-            login: None,
+            lore_found: None,
         }
     }
 
     fn start_lore(&self, ctx: &Context, shared: &Shared) -> CloneJob {
-        let parent = PathBuf::from(self.parent.clone().unwrap_or_default().trim());
-        let dest = parent.join(self.name.trim());
-        let created = !dest.exists();
-        let lore = gk_lore::Lore::new(&parent, shared.log.clone());
-        let url = self.url.trim().to_string();
         let some = |s: &str| Some(s.trim().to_string()).filter(|s| !s.is_empty());
-        let (branch, identity) = (some(&self.branch), some(&self.identity));
-        let cancel = CancelToken::new();
-        let lines: Arc<Mutex<Vec<String>>> = Arc::default();
-        let (c2, l2, ctx2) = (cancel.clone(), lines.clone(), ctx.clone());
-        let (url2, dest2) = (url.clone(), dest.clone());
-        let task = Task::spawn(ctx, move || {
-            lore.clone_repo(
-                &url2,
-                &dest2,
-                branch.as_deref(),
-                identity.as_deref(),
-                &c2,
-                &mut |e| {
-                    if let Some(t) = gk_lore::event::progress_text(e) {
-                        // Only the latest progress line is of interest.
-                        *l2.lock() = vec![t];
-                        ctx2.request_repaint();
-                    }
-                },
-            )
-            .map_err(|e| format!("{e:#}"))
-        });
-        CloneJob {
-            url,
-            dest,
-            created,
-            cancel,
-            lines,
-            task,
-            lore: true,
-            error: None,
-            finished: false,
+        let parent = PathBuf::from(self.parent.clone().unwrap_or_default().trim());
+        LoreClone {
+            url: self.url.trim().to_string(),
+            dest: parent.join(self.name.trim()),
+            branch: some(&self.branch),
+            identity: some(&self.identity),
         }
-    }
-
-    /// The login to a Lore server.
-    fn lore_login(&mut self, ui: &mut egui::Ui, shared: &Shared) {
-        let busy = self.login.as_ref().is_some_and(|l| l.done.is_none());
-        ui.horizontal(|ui| {
-            if busy {
-                ui.spinner();
-                if ui.button("Cancel login").clicked() {
-                    self.login = None;
-                }
-            } else if ui
-                .add_enabled(
-                    !self.url.trim().is_empty(),
-                    egui::Button::new("Log in to the server…"),
-                )
-                .on_hover_text("Opens the browser. Needed once per server that has a login.")
-                .clicked()
-            {
-                let url = self.url.trim().to_string();
-                self.login = Some(LoreLogin::start(ui.ctx(), url, shared));
-            }
-        });
-        if let Some(l) = &mut self.login {
-            if l.done.is_none() {
-                l.done = l.task.take();
-            }
-            match &l.done {
-                Some(Ok(t)) => hint(ui, t.clone()),
-                Some(Err(e)) => error(ui, e.clone()),
-                None => {
-                    ui.add(egui::Label::new(l.text.lock().as_str()).selectable(true));
-                }
-            }
-        }
+        .start(ctx, shared.log.clone(), false)
     }
 
     fn start(&self, ctx: &Context, shared: &Shared) -> CloneJob {
@@ -396,7 +416,7 @@ impl CloneRepo {
             cancel,
             lines,
             task,
-            lore: false,
+            lore: None,
             error: None,
             finished: false,
         }
@@ -463,7 +483,16 @@ impl AppDialog for CloneRepo {
                         }
                     });
                 if lore {
-                    self.lore_login(ui, shared);
+                    let tool = crate::lore::tool::installer();
+                    let n = tool.installed();
+                    if self.lore_found.is_none_or(|(seen, _)| seen != n) {
+                        self.lore_found = Some((n, gk_lore::tool::find().is_some()));
+                    }
+                    if !self.lore_found.is_some_and(|f| f.1) {
+                        warning(ui, gk_lore::tool::Missing.to_string());
+                        tool.show(ui, shared.log);
+                        ctl.invalid();
+                    }
                 } else {
                     egui::CollapsingHeader::new("Advanced options")
                         .default_open(self.shallow || self.partial || self.sparse)

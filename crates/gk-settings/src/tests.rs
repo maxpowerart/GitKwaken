@@ -55,6 +55,7 @@ fn defaults_roundtrip() {
     s.status_engine = StatusEngine::Gix;
     s.window.position = Some([10.0, 20.5]);
     s.git_path = Some(PathBuf::from(r"C:\Program Files\Git\bin\git.exe"));
+    s.lore_path = Some(PathBuf::from(r"C:\tools\lore.exe"));
     s.external_diff_tool = Some(ExternalTool {
         name: "Beyond Compare".into(),
         command: "bcomp".into(),

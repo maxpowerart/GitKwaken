@@ -440,6 +440,9 @@ impl GlobalDialog {
     pub fn clone_repo() -> Self {
         Self::new(global::CloneRepo::new())
     }
+    pub fn clone_login(d: global::CloneLogin) -> Self {
+        Self::new(d)
+    }
     pub fn init_repo() -> Self {
         Self::new(global::InitRepo::default())
     }

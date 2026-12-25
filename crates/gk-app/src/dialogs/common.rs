@@ -479,6 +479,15 @@ impl<T: Send + 'static> Task<T> {
         Self { slot, done: None }
     }
 
+    /// Never done, for UI tests.
+    #[cfg(test)]
+    pub fn pending() -> Self {
+        Self {
+            slot: Arc::default(),
+            done: None,
+        }
+    }
+
     pub fn poll(&mut self) -> Option<&mut T> {
         if self.done.is_none() {
             self.done = self.slot.lock().take();

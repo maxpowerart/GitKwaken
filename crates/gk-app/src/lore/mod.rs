@@ -10,9 +10,11 @@ mod files;
 mod history;
 mod locks;
 mod sidebar;
+pub mod signin;
 mod statusbar;
 #[cfg(test)]
 pub(crate) mod tests;
+pub mod tool;
 mod toolbar;
 
 use crate::app::{Action, Shared};
@@ -48,6 +50,8 @@ pub struct LoreTab {
     focused: bool,
     /// The lore version warning was dismissed.
     version_ok: bool,
+    /// Copies of lore installed when this tab last looked.
+    tool_seen: u64,
 }
 
 /// What the menus, the command palette and the shortcuts can do.
@@ -125,6 +129,7 @@ impl LoreTab {
             dialog: None,
             focused: true,
             version_ok: false,
+            tool_seen: tool::installer().installed(),
             state,
         };
         tab.files.commit.message = tab.state.commit_message_draft.clone();
@@ -152,6 +157,15 @@ impl LoreTab {
         }
         .into();
         let _ = self.state.save(&self.path);
+    }
+
+    fn login(&mut self, waiting: Option<String>, shared: &Shared) {
+        let url = self.session.repo().remote_url.clone();
+        self.dialog = Some(LoreDialog::Login(signin::SignIn::new(
+            url,
+            waiting,
+            shared.log.clone(),
+        )));
     }
 
     fn info(&self, text: impl Into<String>) {
@@ -196,7 +210,7 @@ impl LoreTab {
             LoreCmd::Merge(from) => self.dialog = Some(LoreDialog::merge(from)),
             LoreCmd::AbortMerge => self.dialog = Some(LoreDialog::AbortMerge),
             LoreCmd::Switch(b) => dialogs::switch(&self.session, b),
-            LoreCmd::Login => dialogs::login(&self.session),
+            LoreCmd::Login => self.login(None, shared),
             LoreCmd::CopyHash => match &self.history.selected {
                 Some(h) => ctx.copy_text(h.clone()),
                 None => self.info("Select a revision in History first."),
@@ -245,7 +259,18 @@ impl LoreTab {
         self.session
             .set_remote_interval(remote_interval(shared.settings.auto_fetch_minutes));
 
+        let installed = tool::installer().installed();
+        if std::mem::replace(&mut self.tool_seen, installed) != installed {
+            self.version_ok = false;
+            self.session.tool_changed();
+        }
+
         let snap = self.session.snapshot();
+        if self.dialog.is_none()
+            && let Some(op) = &snap.waits_for_login
+        {
+            self.login(Some(op.clone()), shared);
+        }
         toolbar::show(ui, self, &snap, shared);
         banner(ui, self, &snap, shared);
         statusbar::show(ui, self, &snap, shared);
@@ -269,6 +294,12 @@ impl LoreTab {
             if let Some(e) = snap.status_error.as_ref().filter(|_| !snap.loaded) {
                 ui.add_space(12.0);
                 ui.colored_label(shared.palette.removed_fg, e);
+                ui.add_space(6.0);
+                if snap.tool_missing {
+                    tool::installer().show(ui, shared.log);
+                    ui.add_space(12.0);
+                    ui.label("Have one already? Name it in Settings › General, or put it on PATH.");
+                }
                 if ui.button("Try again").clicked() {
                     self.session.refresh(Refresh::ALL);
                 }
@@ -487,6 +518,14 @@ fn banner(ui: &mut egui::Ui, tab: &mut LoreTab, snap: &LoreSnapshot, shared: &mu
         let mut hide = false;
         row(ui, "version", w, &mut |ui| {
             hide = ui.small_button("Dismiss").clicked();
+            // Not over the user's own choice in Settings.
+            if snap.tool_source == Some(gk_lore::tool::Source::System)
+                && ui
+                    .button(format!("Use Lore {}…", gk_lore::tool::VERSION))
+                    .clicked()
+            {
+                tab.dialog = Some(LoreDialog::Tool);
+            }
         });
         tab.version_ok = hide;
     }

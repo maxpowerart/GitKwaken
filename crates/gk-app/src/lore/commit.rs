@@ -45,10 +45,15 @@ pub fn commit(session: &LoreSession, cb: &mut CommitBox) {
     cb.running = Some((done.clone(), cb.message.clone()));
     let message = cb.message.trim().to_string();
     let push = cb.push == Some(true);
+    let mut committed = false;
     session.run_op("Commit", Refresh::ALL, move |l, c, e| {
-        let r = l.commit(&message, c, e);
-        *done.lock() = Some(r.is_ok());
-        r?;
+        // Called again after a login, when only the push is left.
+        if !committed {
+            let r = l.commit(&message, c, e);
+            *done.lock() = Some(r.is_ok());
+            r?;
+            committed = true;
+        }
         if push {
             l.push(c, e)
                 .map_err(|e| e.context("the commit was created, but pushing it failed"))?;

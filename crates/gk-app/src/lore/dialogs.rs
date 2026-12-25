@@ -1,6 +1,7 @@
 //! Dialogs of a Lore tab, and the operations they start.
 
 use super::LoreTab;
+use super::signin::{SignIn, Step};
 use crate::dialogs::common::{Outcome, check_branch_name, error, hint, modal, warning};
 use egui::{Context, RichText, Ui};
 use gk_core::MessageKind;
@@ -25,6 +26,9 @@ pub enum LoreDialog {
     CommitLocked(Vec<(String, String)>),
     /// Unlocking files that may belong to somebody else.
     Unlock(Vec<(String, String)>),
+    Login(SignIn),
+    /// Downloading the lore version GitKwaken was tested with.
+    Tool,
 }
 
 pub fn sync(s: &LoreSession) {
@@ -46,23 +50,6 @@ pub fn switch(s: &LoreSession, branch: String) {
         Refresh::ALL,
         move |l, c, e| l.switch_branch(&branch, c, e).map(|_| String::new()),
     );
-}
-
-/// The browser login; the address is also shown, for when no browser opens.
-pub fn login(s: &LoreSession) {
-    let s2 = s.clone();
-    s.run_op("Log in", Refresh::REMOTE, move |l, c, e| {
-        let user = l.login(None, c, &mut |ev| {
-            if ev.is("authUrl") {
-                s2.push_message(MessageKind::Info, gk_lore::event::login_text(ev));
-            }
-            e(ev)
-        })?;
-        Ok(match user {
-            Some(u) => format!("Logged in as {u}"),
-            None => "Logged in".into(),
-        })
-    });
 }
 
 pub fn lock(s: &LoreSession, paths: Vec<String>) {
@@ -170,8 +157,8 @@ impl LoreDialog {
                     let repo = s.repo().clone();
                     s.run_op("Discard", Refresh::FILES, move |l, c, e| {
                         l.discard(&t, c, e)?;
-                        for f in u {
-                            std::fs::remove_file(repo.abs(&f))
+                        for f in &u {
+                            std::fs::remove_file(repo.abs(f))
                                 .map_err(|e| anyhow::anyhow!("cannot delete {f}: {e}"))?;
                         }
                         Ok(String::new())
@@ -362,6 +349,33 @@ impl LoreDialog {
                 if out == Outcome::Ok {
                     super::commit::commit(&tab.session, &mut tab.files.commit);
                 }
+                out
+            }
+            LoreDialog::Login(d) => {
+                match d.show(ctx) {
+                    Step::Open => return true,
+                    Step::Cancelled => s.login_finished(false),
+                    Step::Done(user) => {
+                        let who = user.map(|u| format!(" as {u}")).unwrap_or_default();
+                        s.push_message(MessageKind::Info, format!("Logged in{who}"));
+                        s.login_finished(true);
+                    }
+                }
+                return false;
+            }
+            LoreDialog::Tool => {
+                let (out, ()) = modal(ctx, "lore-tool", "Lore program", 480.0, "OK", |ui, ctl| {
+                    ctl.show_ok = false;
+                    ctl.cancel_label = "Close";
+                    if let Some(w) = &snap.version_warning {
+                        ui.label(w);
+                        ui.add_space(6.0);
+                        super::tool::installer().show(ui, tab.session.lore().log());
+                    } else {
+                        // Installed, and in use already.
+                        ctl.close = true;
+                    }
+                });
                 out
             }
             LoreDialog::Unlock(files) => {

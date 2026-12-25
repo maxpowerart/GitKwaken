@@ -51,6 +51,8 @@ pub struct Settings {
     /// 0 = off.
     pub auto_fetch_minutes: u32,
     pub git_path: Option<PathBuf>,
+    /// The `lore` program for Lore repositories; `None` finds one.
+    pub lore_path: Option<PathBuf>,
     /// Update manifest URL; empty means the built-in release channel.
     pub update_url: String,
     pub check_updates: bool,
@@ -91,6 +93,7 @@ impl Default for Settings {
             staged_first: true,
             auto_fetch_minutes: 10,
             git_path: None,
+            lore_path: None,
             update_url: String::new(),
             check_updates: true,
             skipped_version: String::new(),

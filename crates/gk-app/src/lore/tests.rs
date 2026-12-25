@@ -294,6 +294,70 @@ fn a_failed_first_status_is_shown_instead_of_empty_lists() {
 }
 
 #[test]
+fn without_a_lore_program_a_download_is_offered() {
+    let mut ui = Ui::new("missing");
+    let mut snap = sample_snapshot();
+    snap.loaded = false;
+    snap.tool_missing = true;
+    snap.status_error = Some(gk_lore::tool::Missing.to_string());
+    let mut tab = tab_with(&ui.root.clone(), snap);
+    let t = ui.frames(&mut tab);
+    has(&t, &["was not found", "Settings › General", "Try again"]);
+    if gk_lore::tool::archive().is_some() {
+        gk_lore::tool::set_places(gk_lore::tool::Places {
+            settings: None,
+            tools: Some(ui.root.join("tools")),
+        });
+        has(
+            &ui.frames(&mut tab),
+            &["Download Lore 0.16.0 (", "GitKwaken's own folder"],
+        );
+    }
+
+    // Another version from PATH works with a note, or can be replaced.
+    let mut snap = sample_snapshot();
+    snap.version_warning = Some("lore 0.99 is installed".into());
+    snap.tool_source = Some(gk_lore::tool::Source::System);
+    let mut tab = tab_with(&ui.root.clone(), snap.clone());
+    has(&ui.frames(&mut tab), &["Use Lore 0.16.0…"]);
+    tab.dialog = Some(LoreDialog::Tool);
+    has(&ui.frames(&mut tab), &["Lore program"]);
+    snap.tool_source = Some(gk_lore::tool::Source::Settings);
+    let mut tab = tab_with(&ui.root.clone(), snap);
+    assert!(
+        !ui.frames(&mut tab).contains("Use Lore"),
+        "the user's choice"
+    );
+}
+
+#[test]
+fn the_login_dialog_shows_the_recorded_code() {
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../gk-lore/tests/fixtures/login.jsonl"
+    );
+    let events = gk_lore::event::parse_events(&std::fs::read_to_string(file).unwrap());
+    let mut ui = Ui::new("login-dialog");
+    let mut tab = sample_tab(&ui.root.clone());
+    tab.dialog = Some(LoreDialog::Login(signin::SignIn::fixed(&events, None)));
+    let t = ui.frames(&mut tab);
+    has(
+        &t,
+        &["Push continues after you log in", "WDJB-MJHT", "/device"],
+    );
+    has(
+        &t,
+        &["Open in browser", "Copy code", "Waiting for you", "Cancel"],
+    );
+    assert!(!t.contains("Try again"));
+
+    let error = Some("Login session expired");
+    tab.dialog = Some(LoreDialog::Login(signin::SignIn::fixed(&[], error)));
+    let t = ui.frames(&mut tab);
+    has(&t, &["Login session expired", "Try again"]);
+}
+
+#[test]
 fn risky_commands_ask_first() {
     let mut ui = Ui::new("ask");
     let root = ui.root.clone();

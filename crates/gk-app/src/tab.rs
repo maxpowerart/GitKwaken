@@ -52,6 +52,13 @@ impl Tab {
         }
     }
 
+    pub fn lore(&self) -> Option<&LoreTab> {
+        match self {
+            Tab::Git(_) => None,
+            Tab::Lore(t) => Some(t),
+        }
+    }
+
     pub fn has_dialog(&self) -> bool {
         match self {
             Tab::Git(t) => t.dialog.is_some(),

@@ -126,6 +126,7 @@ impl GkApp {
             .map(Arc::new);
         gk_core::content::set_detect_renames(settings.diff.renames);
         gk_core::content::set_rename_similarity(settings.diff.rename_similarity);
+        crate::lore::tool::set_places(&settings);
         let updater = crate::update::Updater::new(ctx, staged, &settings);
         let keymap_src = settings.keymap.clone();
         let mut app = Self {
@@ -235,7 +236,11 @@ impl GkApp {
                     d.set_repo(git.map(|t| t.path.clone()));
                     self.global = Some(d);
                 }
-                Action::StartClone(job) => self.clones.push(*job),
+                Action::StartClone(job) => {
+                    // A second try replaces the first.
+                    self.clones.retain(|j| j.running() || j.dest != job.dest);
+                    self.clones.push(*job);
+                }
                 Action::ApplySettings => {
                     gk_core::content::set_detect_renames(self.settings.diff.renames);
                     gk_core::content::set_rename_similarity(self.settings.diff.rename_similarity);
@@ -255,6 +260,11 @@ impl GkApp {
                         self.settings.mono_font_size,
                     );
                     theme::apply_density(ctx, theme::Density::of(self.settings.compact));
+                    if crate::lore::tool::set_places(&self.settings) {
+                        for t in self.tabs.iter().filter_map(Tab::lore) {
+                            t.session.tool_changed();
+                        }
+                    }
                     // Status options apply to open tabs right away.
                     for t in self.tabs.iter().filter_map(Tab::git) {
                         let mut o = t.session.options();
@@ -615,6 +625,13 @@ impl GkApp {
                 open.push(dest);
             }
         }
+        // The server wants a login first: ask, then clone again.
+        if self.global.is_none()
+            && let Some(j) = self.clones.iter_mut().find(|j| j.wants_login())
+            && let Some(d) = j.login_dialog(&self.log)
+        {
+            self.global = Some(dialogs::GlobalDialog::clone_login(d));
+        }
         self.clones.retain(|j| j.running() || j.error.is_some());
         for p in open {
             self.actions.push(Action::OpenRepo(p));
@@ -630,7 +647,7 @@ impl GkApp {
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_width(380.0);
-                    for (i, j) in self.clones.iter().enumerate() {
+                    for (i, j) in self.clones.iter_mut().enumerate() {
                         if i > 0 {
                             ui.separator();
                         }
@@ -654,8 +671,14 @@ impl GkApp {
                                         if ui.small_button("Cancel").clicked() {
                                             j.cancel();
                                         }
-                                    } else if ui.small_button("Dismiss").clicked() {
-                                        dismiss = Some(i);
+                                    } else {
+                                        if ui.small_button("Dismiss").clicked() {
+                                            dismiss = Some(i);
+                                        }
+                                        if j.login_refused() && ui.small_button("Log in…").clicked()
+                                        {
+                                            j.ask_login_again();
+                                        }
                                     }
                                 },
                             );
