@@ -1,0 +1,10 @@
+wait 4000
+shot $OUT/sync-before.png
+key P ctrl shift
+wait 400
+type Sync
+wait 200
+key Enter
+wait 4000
+shot $OUT/sync.png
+exit

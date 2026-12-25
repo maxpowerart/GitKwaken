@@ -1,0 +1,245 @@
+#!/usr/bin/env bash
+# End-to-end UI tests for Lore working copies, against a real Lore server on
+# 127.0.0.1: clone, stage and commit, push, sync, branches, merge with a
+# conflict, locks, history, working without the server. Drives the real app
+# through scripted input (GK_DX11_INPUT_SCRIPT) and checks the working copies
+# with the lore command line tool.
+# Needs lore and loreserver from scripts/fetch-lore.sh (or GITKWAKEN_LORE and
+# GITKWAKEN_LORESERVER); without them the suite is skipped, or fails when
+# GITKWAKEN_REQUIRE_LORE is set.
+# Usage: scripts/run-e2e-lore.sh <path to gitkwaken.exe> [scenario filter]
+set -uo pipefail
+EXE="$1"
+FILTER="${2:-}"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+WORK="$ROOT/bench-data/e2e-lore"
+# Safety: git and the app must never climb out of the test area into a real
+# repository.
+export GIT_CEILING_DIRECTORIES="$(cygpath -m "$(dirname "$WORK")")"
+LORE="${GITKWAKEN_LORE:-$ROOT/target/lore-bin/lore.exe}"
+SERVER="${GITKWAKEN_LORESERVER:-$ROOT/target/lore-bin/loreserver.exe}"
+if [ ! -f "$LORE" ] || [ ! -f "$SERVER" ]; then
+  if [ -n "${GITKWAKEN_REQUIRE_LORE:-}" ]; then echo "FAIL lore: no lore / loreserver"; exit 1; fi
+  echo "SKIPPED: lore and loreserver not found; run scripts/fetch-lore.sh first"
+  exit 0
+fi
+mkdir -p "$(dirname "$WORK")"
+if ! mkdir "$WORK.lock" 2>/dev/null; then echo "another run of this suite is active ($WORK.lock)"; exit 3; fi
+server_pid=
+stop_server() {
+  [ -n "$server_pid" ] || return 0
+  kill "$server_pid" 2>/dev/null
+  wait "$server_pid" 2>/dev/null
+  server_pid=
+}
+trap 'stop_server; rmdir "$WORK.lock" 2>/dev/null' EXIT
+OUT="$WORK/shots"
+rm -rf "$WORK"; mkdir -p "$OUT" "$WORK/config"
+W="$(cygpath -m "$WORK")"
+pass=0; fail=0
+ok() { echo "PASS $1"; pass=$((pass + 1)); }
+bad() { echo "FAIL $1: $2"; fail=$((fail + 1)); }
+want() { [ -z "$FILTER" ] || [[ "$1" == *"$FILTER"* ]]; }
+
+# Nothing of the tests in the user's profile, and no background service.
+export GITKWAKEN_LORE="$(cygpath -w "$LORE")"
+export LORE_GLOBAL_PATH="$W/global" LORE_AUTH_PATH="$W/auth" LORE_AUTH_STORE=fallback LORE_USE_SERVICE=0
+unset LORE_ENV
+
+listening() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+start_server() {
+  local try
+  for try in 1 2 3; do
+    PORT=$((20000 + RANDOM % 10000)); local http=$((PORT + 10001))
+    cat > "$WORK/config/local.toml" <<TOML
+[server.quic]
+host = "127.0.0.1"
+port = $PORT
+[server.quic_internal]
+host = "127.0.0.1"
+[server.grpc]
+host = "127.0.0.1"
+port = $PORT
+[server.grpc_internal]
+host = "127.0.0.1"
+[server.http]
+host = "127.0.0.1"
+port = $http
+[immutable_store.local]
+path = "$W/store"
+[mutable_store.local]
+path = "$W/store"
+TOML
+    (cd "$WORK" && exec "$SERVER" --config "$W/config") > "$WORK/server.log" 2>&1 < /dev/null &
+    server_pid=$!
+    for _ in $(seq 1 100); do
+      if listening "$PORT" && listening "$http"; then return 0; fi
+      kill -0 "$server_pid" 2>/dev/null || break
+      sleep 0.2
+    done
+    stop_server
+  done
+  echo "FAIL server: did not start"; tail -20 "$WORK/server.log"; exit 1
+}
+
+# l <working copy> <arguments>: the lore command line tool, checked output.
+l() { local d="$1"; shift; (cd "$WORK/$d" && "$LORE" --no-pager --non-interactive "$@" 2>&1); }
+lj() { local d="$1"; shift; l "$d" --json "$@"; }
+# Number and message of the newest revision; with --remote the server's.
+number() { lj "$1" ${2:-} history 1 | grep -o '"revisionNumber":[0-9]*' | head -1 | cut -d: -f2; }
+message() { lj "$1" ${2:-} history 1 | grep -o '"data":"[^"]*"' | tr '\n' ' '; }
+branch() { lj "$1" --offline status | grep -o '"branchName":"[^"]*"' | head -1 | cut -d'"' -f4; }
+
+# from_git <working copy> <date> <commit>: marks what is staged as imported.
+from_git() { l "$1" revision metadata set git-date "$2" git-author "Cleo <cleo@example.com>" git-commit "$3"; }
+
+# project <name>: a repository on the server with a few revisions and two
+# working copies, <name>/ann and <name>/bob.
+project() {
+  local a="$WORK/$1/ann" u="lore://127.0.0.1:$PORT/$1"
+  mkdir -p "$a/docs" "$a/src" "$a/maps"
+  {
+    l "$1/ann" --identity "Ann <ann@example.com>" repository create "$u"
+    printf 'My project\n\nHow to build it:\n1. Get the tools.\n2. Run the build.\n' > "$a/docs/guide.md"
+    printf 'speed = 1\njump = 2\n' > "$a/src/player.txt"
+    printf 'town\0\1\2\3map' > "$a/maps/town.map"
+    l "$1/ann" stage --scan docs src maps
+    from_git "$1/ann" 2021-03-04T05:06:07+03:00 0123456789abcdef0123456789abcdef01234567
+    l "$1/ann" commit "First files"
+    printf 'speed = 2\njump = 2\n' > "$a/src/player.txt"
+    printf 'forest\0\1\2\3map' > "$a/maps/forest.map"
+    l "$1/ann" stage --scan src maps
+    from_git "$1/ann" 2021-05-06T17:08:09+03:00 89abcdef0123456789abcdef0123456789abcdef
+    l "$1/ann" commit "Faster player and a forest"
+    printf 'My project\n\nHow to build it:\n1. Get the tools.\n2. Run the build.\n3. Play.\n' > "$a/docs/guide.md"
+    l "$1/ann" stage --scan docs && l "$1/ann" commit "Guide: how to play"
+    l "$1/ann" push
+    l "$1" clone --identity "Bob <bob@example.com>" "$u" "$W/$1/bob"
+  } > "$WORK/$1.log" || { echo "ABORT: cannot set up $1"; cat "$WORK/$1.log"; exit 2; }
+}
+
+# run <script name> <working copy> <view> [VAR=value ...]
+run() {
+  local name="$1" repo="$WORK/$2" view="$3"; shift 3
+  if [ ! -e "$repo/.lore/config.toml" ]; then echo "ABORT $name: $repo is not a Lore working copy"; exit 2; fi
+  local cfg="$WORK/cfg-$name"
+  mkdir -p "$cfg"
+  printf 'auto_fetch_minutes = 0\n' > "$cfg/settings.toml"
+  sed -e "s#\$OUT#$W/shots#g" -e "s#\$WORK#$W#g" -e "s#\$PORT#$PORT#g" \
+    "$ROOT/scripts/e2e/$name.script" > "$WORK/$name.script"
+  env "$@" GK_DX11_INPUT_SCRIPT="$W/$name.script" \
+    GITKWAKEN_CONFIG_DIR="$(cygpath -w "$cfg")" \
+    GITKWAKEN_START_VIEW="$view" GITKWAKEN_NO_UPDATE_CHECK=1 \
+    timeout 120 "$EXE" "$(cygpath -m "$repo")"
+}
+
+# file <working copy> <path>: one line, for comparisons.
+file() { tr '\n' ' ' < "$WORK/$1/$2"; }
+
+start_server
+
+# ---------------------------------------------------------------- clone
+if want clone; then
+  project clone
+  mkdir -p "$WORK/clones"
+  run l-clone clone/ann status
+  [ -f "$WORK/clones/clone/docs/guide.md" ] && [ -f "$WORK/clones/clone/.lore/config.toml" ] \
+    && grep -q 'clones.*clone' "$WORK/cfg-l-clone/settings.toml" \
+    && ok clone || bad clone "no working copy, or it did not open"
+fi
+
+# ---------------------------------------------------------------- commit, push, discard
+if want commit-push; then
+  project commit
+  printf 'speed = 5\njump = 2\n' > "$WORK/commit/ann/src/player.txt"
+  printf 'not yet\n' > "$WORK/commit/ann/notes.txt"
+  run l-commit-push commit/ann status
+  m=$(message commit/bob --remote)
+  [[ "$m" == *"Faster player"* ]] && [ "$(number commit/bob --remote)" = 4 ] \
+    && ok commit-push || bad commit-push "newest on the server: $m"
+  left=$(lj commit/ann --offline status --scan)
+  [[ "$left" == *notes.txt* ]] && [[ "$left" != *player.txt* ]] \
+    && ok commit-only-staged || bad commit-only-staged "$left"
+fi
+
+if want discard; then
+  project discard
+  printf 'broken\n' > "$WORK/discard/ann/docs/guide.md"
+  run l-discard discard/ann status
+  [[ "$(file discard/ann docs/guide.md)" == *"3. Play."* ]] \
+    && ok discard || bad discard "$(file discard/ann docs/guide.md)"
+fi
+
+# ---------------------------------------------------------------- sync
+if want sync; then
+  project sync
+  printf 'speed = 9\njump = 2\n' > "$WORK/sync/bob/src/player.txt"
+  { l sync/bob stage --scan src && l sync/bob commit "Bob is faster" && l sync/bob push; } >> "$WORK/sync.log"
+  run l-sync sync/ann history
+  [ "$(file sync/ann src/player.txt)" = "speed = 9 jump = 2 " ] && [ "$(number sync/ann)" = 4 ] \
+    && ok sync || bad sync "$(file sync/ann src/player.txt)"
+fi
+
+# ---------------------------------------------------------------- branches
+if want branch; then
+  project branch
+  run l-branch branch/ann status
+  [ "$(branch branch/ann)" = feature/trees ] && ok branch-create || bad branch-create "on $(branch branch/ann)"
+  printf 'trees\n' > "$WORK/branch/ann/maps/trees.txt"
+  { l branch/ann stage --scan maps && l branch/ann commit "Trees"; } >> "$WORK/branch.log"
+  run l-switch branch/ann status
+  [ "$(branch branch/ann)" = main ] && [ ! -e "$WORK/branch/ann/maps/trees.txt" ] \
+    && ok branch-switch || bad branch-switch "on $(branch branch/ann)"
+  run l-merge branch/ann history
+  [ "$(branch branch/ann)" = main ] && [ -f "$WORK/branch/ann/maps/trees.txt" ] \
+    && [[ "$(message branch/ann)" == *"Merge feature/trees into main"* ]] \
+    && ok branch-merge || bad branch-merge "$(message branch/ann)"
+fi
+
+if want conflict; then
+  project conflict
+  a="$WORK/conflict/ann"
+  {
+    l conflict/ann branch create feature/trees
+    printf 'speed = 50\njump = 2\n' > "$a/src/player.txt"
+    l conflict/ann stage --scan src && l conflict/ann commit "Branch speed"
+    l conflict/ann branch switch main
+    printf 'speed = 7\njump = 2\n' > "$a/src/player.txt"
+    l conflict/ann stage --scan src && l conflict/ann commit "Main speed"
+  } >> "$WORK/conflict.log"
+  run l-conflict conflict/ann status
+  [ "$(file conflict/ann src/player.txt)" = "speed = 50 jump = 2 " ] \
+    && [[ "$(message conflict/ann)" == *"Merge into main"* ]] \
+    && [[ "$(lj conflict/ann --offline status --scan)" != *repositoryStatusFile* ]] \
+    && ok conflict || bad conflict "$(file conflict/ann src/player.txt) / $(message conflict/ann)"
+fi
+
+# ---------------------------------------------------------------- locks
+if want lock; then
+  project lock
+  printf 'town2' > "$WORK/lock/ann/maps/town.map"
+  run l-lock lock/ann status
+  [[ "$(lj lock/bob lock query)" == *maps/town.map* ]] && ok lock || bad lock "$(lj lock/bob lock query)"
+  run l-unlock lock/ann locks
+  [[ "$(lj lock/bob lock query)" != *maps/town.map* ]] && ok unlock || bad unlock "$(lj lock/bob lock query)"
+fi
+
+# ---------------------------------------------------------------- history
+if want history; then
+  project history
+  run l-history history/ann history
+  [ -s "$OUT/history.png" ] && ok history || bad history "no screenshot"
+fi
+
+# ---------------------------------------------------------------- no server
+if want offline; then
+  project offline
+  stop_server
+  printf 'offline\n' > "$WORK/offline/ann/docs/guide.md"
+  run l-offline offline/ann status
+  m=$(lj offline/ann --offline history 1)
+  [[ "$m" == *"Made offline"* ]] && ok offline || bad offline "$m"
+fi
+
+echo "passed: $pass, failed: $fail"
+[ "$fail" = 0 ]

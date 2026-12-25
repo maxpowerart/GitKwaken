@@ -1,0 +1,8 @@
+# Second revision, from the keyboard.
+wait 4000
+click 600 173
+wait 300
+key ArrowDown
+wait 2500
+shot $OUT/history.png
+exit

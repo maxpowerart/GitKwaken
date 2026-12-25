@@ -4,7 +4,7 @@
 #
 #   scripts/ci-e2e.sh <gitkwaken.exe> <gk-bench.exe> [suite...]
 #
-# Suites: core history remote update features-a features-b (default: all that
+# Suites: core history remote update features-a features-b lore (default: all that
 # exist). Each suite runs even if an earlier one failed; the exit code is
 # non-zero when any failed. Logs go to bench-data/ci-e2e/<suite>.log,
 # screenshots stay where each suite writes them (bench-data/e2e-*/).
@@ -32,8 +32,9 @@ declare -A SCRIPT=(
   [update]=run-e2e-update.sh
   [features-a]=run-e2e-features-a.sh
   [features-b]=run-e2e-features-b.sh
+  [lore]=run-e2e-lore.sh
 )
-ORDER=(core history remote update features-a features-b)
+ORDER=(core history remote update features-a features-b lore)
 suites=("$@")
 [ ${#suites[@]} -eq 0 ] && suites=("${ORDER[@]}")
 
@@ -57,7 +58,8 @@ for s in "${suites[@]}"; do
   rc=${PIPESTATUS[0]}
   p=$(grep -c '^PASS' "$LOGS/$s.log")
   f=$(grep -c '^FAIL' "$LOGS/$s.log")
-  if [ "$rc" = 0 ]; then res=pass; else res="**FAIL** (exit $rc)"; failed_suites+=("$s"); fi
+  if [ "$rc" = 0 ] && grep -q '^SKIPPED' "$LOGS/$s.log"; then res=skipped
+  elif [ "$rc" = 0 ]; then res=pass; else res="**FAIL** (exit $rc)"; failed_suites+=("$s"); fi
   printf '| %s | %s | %s | %s | %ss |\n' "$s" "$res" "$p" "$f" "$((SECONDS - start))" >>"$summary"
   grep '^FAIL' "$LOGS/$s.log" | sed 's/^/  /' >>"$LOGS/failures.txt" || true
 done

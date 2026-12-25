@@ -1,0 +1,8 @@
+wait 4000
+key P ctrl shift
+wait 400
+type Switch to main
+wait 200
+key Enter
+wait 4000
+exit

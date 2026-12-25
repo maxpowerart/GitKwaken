@@ -1,0 +1,20 @@
+# Stage src/player.txt with Space, commit with Ctrl+Enter, push.
+wait 4000
+click 300 282
+wait 600
+shot $OUT/status.png
+key Space
+wait 2000
+click 800 800
+type Faster player
+wait 300
+key Enter ctrl
+wait 3500
+key P ctrl shift
+wait 400
+type Push
+wait 200
+key Enter
+wait 4000
+shot $OUT/commit-push.png
+exit

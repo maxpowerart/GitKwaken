@@ -1,0 +1,12 @@
+# Locks view: select the lock, Unlock, confirm (its owner is not known).
+wait 4000
+click 500 198
+wait 300
+shot $OUT/locks.png
+click 274 125
+wait 700
+shot $OUT/unlock-dialog.png
+click 814 506
+wait 3500
+shot $OUT/unlock.png
+exit

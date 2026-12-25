@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       suites:
-        description: 'Space-separated suites (core history remote update features-a features-b); empty = all'
+        description: 'Space-separated suites (core history remote update features-a features-b lore); empty = all'
         required: false
         default: ''
 
@@ -53,6 +53,10 @@ jobs:
       - name: Build release (app + gk-bench)
         run: cargo build --release --locked -p gk-app -p gk-bench
 
+      - name: Lore tools for the lore suite
+        shell: bash
+        run: bash scripts/fetch-lore.sh
+
       - name: Desktop session info
         shell: pwsh
         run: |
@@ -63,6 +67,8 @@ jobs:
 
       - name: Run E2E suites
         shell: bash
+        env:
+          GITKWAKEN_REQUIRE_LORE: '1'
         run: |
           # Never let git or the app walk up from a missing scenario repo into the checkout.
           export GIT_CEILING_DIRECTORIES="$(cygpath -m "$GITHUB_WORKSPACE/bench-data")"

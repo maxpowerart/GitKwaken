@@ -1,0 +1,18 @@
+# Palette "Clone repository…": lore:// URL, parent folder, Clone.
+wait 3000
+key P ctrl shift
+wait 400
+type Clone repository
+wait 300
+key Enter
+wait 800
+type lore://127.0.0.1:$PORT/clone
+key Tab
+key A ctrl
+type $WORK/clones
+wait 400
+shot $OUT/clone-dialog.png
+key Enter
+wait 5000
+shot $OUT/clone.png
+exit

@@ -1,0 +1,11 @@
+# Delete asks, Enter confirms: the file is back to its revision.
+wait 4000
+click 300 259
+wait 400
+key Delete
+wait 600
+shot $OUT/discard-dialog.png
+key Enter
+wait 3000
+shot $OUT/discard.png
+exit
