@@ -18,6 +18,7 @@ use crate::client::{DiffOptions, Lore, LoreError};
 use crate::event::{self, Event};
 use crate::model::{Action, Branch, Files, Lock, Revision, RevisionDetails, StatusInfo};
 use crate::repo::LoreRepo;
+use crate::tool;
 use anyhow::Result;
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
 use gk_cli::{CancelToken, CommandLog};
@@ -122,6 +123,13 @@ pub struct LoreSnapshot {
     pub messages: Vec<Message>,
     pub version: Option<String>,
     pub version_warning: Option<String>,
+    /// There is no lore program.
+    pub tool_missing: bool,
+    /// Where the running lore was found.
+    pub tool_source: Option<tool::Source>,
+    /// An operation the server refused before a login; it waits for
+    /// [`LoreSession::login_finished`].
+    pub waits_for_login: Option<String>,
     /// Bumps on every change.
     pub generation: u64,
 }
@@ -218,13 +226,15 @@ impl Refresh {
 }
 
 type OpFn =
-    Box<dyn FnOnce(&Lore, &CancelToken, &mut (dyn FnMut(&Event) + Send)) -> Result<String> + Send>;
+    Box<dyn FnMut(&Lore, &CancelToken, &mut (dyn FnMut(&Event) + Send)) -> Result<String> + Send>;
 
 struct OpJob {
     label: String,
     /// `None` stops the thread.
     run: Option<OpFn>,
     refresh: Refresh,
+    /// Runs again after a login.
+    again: bool,
 }
 
 struct Slot<K, V> {
@@ -243,6 +253,14 @@ impl<K, V> Default for Slot<K, V> {
     }
 }
 
+fn forget_failed<K, V>(slot: &Mutex<Slot<K, V>>) {
+    let mut s = slot.lock();
+    if matches!(s.value, Some(Load::Failed(_))) {
+        s.key = None;
+        s.value = None;
+    }
+}
+
 struct Shared {
     repo: LoreRepo,
     lore: Lore,
@@ -251,6 +269,8 @@ struct Shared {
     local_tx: Sender<Refresh>,
     remote_tx: Sender<()>,
     op_tx: Sender<OpJob>,
+    /// The operation behind [`LoreSnapshot::waits_for_login`].
+    parked: Mutex<Option<OpJob>>,
     query: Mutex<HistoryQuery>,
     /// Pause between automatic server checks; `None` = only on request.
     remote_every: Mutex<Option<Duration>>,
@@ -308,6 +328,7 @@ impl Drop for CloseGuard {
             label: String::new(),
             run: None,
             refresh: Refresh::default(),
+            again: false,
         });
     }
 }
@@ -411,6 +432,7 @@ impl LoreSession {
             local_tx,
             remote_tx,
             op_tx,
+            parked: Mutex::new(None),
             query: Mutex::new(query),
             remote_every: Mutex::new(remote_every),
             diff: Mutex::default(),
@@ -490,11 +512,14 @@ impl LoreSession {
 
     /// Queues a write operation; `refresh` follows it. The returned text is
     /// shown to the user when it is not empty.
+    ///
+    /// When the server wants a login first, `f` is called again after it, so
+    /// it must not repeat what it has already done.
     pub fn run_op(
         &self,
         label: impl Into<String>,
         refresh: Refresh,
-        f: impl FnOnce(&Lore, &CancelToken, &mut (dyn FnMut(&Event) + Send)) -> Result<String>
+        f: impl FnMut(&Lore, &CancelToken, &mut (dyn FnMut(&Event) + Send)) -> Result<String>
         + Send
         + 'static,
     ) {
@@ -502,7 +527,46 @@ impl LoreSession {
             label: label.into(),
             run: Some(Box::new(f)),
             refresh,
+            again: false,
         });
+    }
+
+    /// Ends the wait of an operation for a login: runs it again, or gives up.
+    pub fn login_finished(&self, logged_in: bool) {
+        let job = self.inner.parked.lock().take();
+        self.inner.update(|s| s.waits_for_login = None);
+        match job {
+            Some(job) if logged_in => {
+                let _ = self.inner.op_tx.send(OpJob { again: true, ..job });
+            }
+            Some(job) => self.push_message(
+                MessageKind::Error,
+                format!("{} failed: not logged in to the Lore server", job.label),
+            ),
+            None => {}
+        }
+        if logged_in {
+            // What could not be read without the login is read again.
+            forget_failed(&self.inner.diff);
+            forget_failed(&self.inner.details);
+            self.refresh(Refresh {
+                files: false,
+                history: true,
+                remote: true,
+            });
+        }
+    }
+
+    /// Another lore program is to be used: start over with it.
+    pub fn tool_changed(&self) {
+        self.inner.update(|s| {
+            s.version = None;
+            s.version_warning = None;
+            s.tool_missing = false;
+            s.tool_source = None;
+            s.status_error = None;
+        });
+        self.refresh(Refresh::ALL);
     }
 
     pub fn cancel_op(&self) {
@@ -632,26 +696,37 @@ where
     Load::Loading
 }
 
-fn local_loop(i: &Shared, rx: &Receiver<Refresh>) {
+/// Finds out which lore runs. Nothing works without one.
+fn read_version(i: &Shared) -> bool {
     match i.lore.version() {
-        Ok(v) => i.update(|s| {
-            s.version_warning = v.warning();
-            s.version = Some(v.text);
-        }),
+        Ok(v) => {
+            i.update(|s| {
+                s.version_warning = v.warning();
+                s.version = Some(v.text);
+                s.tool_missing = false;
+                s.tool_source = tool::find().map(|t| t.1);
+            });
+            true
+        }
         Err(e) => {
-            // Nothing works without the executable: say so once, clearly.
             let text = format!("{e:#}");
             i.update(|s| {
+                s.tool_missing = e.is::<tool::Missing>();
                 s.status_error = Some(text);
                 s.scanning = false;
                 s.history_loading = false;
                 s.remote_loading = false;
             });
+            false
         }
     }
+}
+
+fn local_loop(i: &Shared, rx: &Receiver<Refresh>) {
     // What lore already knows appears at once; the scan of a large working
     // copy follows.
-    if !i.closed()
+    if read_version(i)
+        && !i.closed()
         && let Ok((info, files)) = i.lore.status(false)
     {
         publish_status(i, info, files, true);
@@ -678,6 +753,9 @@ fn local_loop(i: &Shared, rx: &Receiver<Refresh>) {
         }
         if i.closed() {
             return;
+        }
+        if i.snap.read().version.is_none() && !read_version(i) {
+            continue;
         }
         if r.files {
             i.update(|s| s.scanning = true);
@@ -742,6 +820,31 @@ fn load_history(i: &Shared, q: &HistoryQuery) {
             Err(e) => s.history_error = Some(format!("{e:#}")),
         }
     });
+    name_authors(i);
+}
+
+/// Servers with login record user ids: finds out the names behind them.
+fn name_authors(i: &Shared) {
+    let ids = {
+        let s = i.snap.read();
+        if s.remote.me.is_none() {
+            return;
+        }
+        let known = &s.remote.names;
+        let mut ids: Vec<String> = s
+            .history
+            .iter()
+            .map(|r| r.author.clone())
+            .filter(|a| !a.is_empty() && !known.contains_key(a))
+            .collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    };
+    let names = i.lore.names(&ids);
+    if !names.is_empty() {
+        i.update(|s| Arc::make_mut(&mut s.remote).names.extend(names));
+    }
 }
 
 fn remote_loop(i: &Shared, rx: &Receiver<()>) {
@@ -759,11 +862,16 @@ fn remote_loop(i: &Shared, rx: &Receiver<()>) {
             return;
         }
         i.update(|s| s.remote_loading = true);
-        let info = load_remote(&i.lore, &i.snap.read().remote.clone());
+        let old = i.snap.read().remote.clone();
+        let mut info = load_remote(&i.lore, &old);
         i.update(|s| {
+            // Names may have been added meanwhile.
+            info.names
+                .extend(s.remote.names.iter().map(|(k, v)| (k.clone(), v.clone())));
             s.remote = Arc::new(info);
             s.remote_loading = false;
         });
+        name_authors(i);
     }
 }
 
@@ -803,10 +911,9 @@ fn load_remote(lore: &Lore, old: &RemoteInfo) -> RemoteInfo {
             let mut ids: Vec<String> = l.iter().filter_map(|l| l.owner.clone()).collect();
             ids.sort();
             ids.dedup();
-            // Only servers with login name owners; elsewhere there is nobody
-            // to ask about.
+            // Without a login on the server there is nobody to ask about.
+            new.me = lore.whoami().or(new.me);
             if !ids.is_empty() {
-                new.me = lore.whoami().or(new.me);
                 ids.retain(|i| !new.names.contains_key(i));
                 new.names.extend(lore.names(&ids));
             }
@@ -819,14 +926,20 @@ fn load_remote(lore: &Lore, old: &RemoteInfo) -> RemoteInfo {
 
 fn op_loop(i: &Shared, rx: &Receiver<OpJob>) {
     while let Ok(job) = rx.recv() {
-        let Some(run) = job.run else { return };
+        let OpJob {
+            label,
+            run,
+            refresh,
+            again,
+        } = job;
+        let Some(mut run) = run else { return };
         if i.closed() {
             return;
         }
         let cancel = CancelToken::new();
         i.update(|s| {
             s.op = Some(OpProgress {
-                label: job.label.clone(),
+                label: label.clone(),
                 last_line: String::new(),
                 started: Instant::now(),
                 cancel: cancel.clone(),
@@ -850,13 +963,35 @@ fn op_loop(i: &Shared, rx: &Receiver<OpJob>) {
         if let Some(w) = &*i.watcher.lock() {
             w.resume_discarding(OP_GRACE);
         }
+        // Once: a server that refuses a fresh login too gets reported.
+        let wants_login = |e: &anyhow::Error| {
+            e.downcast_ref::<LoreError>()
+                .is_some_and(LoreError::not_authenticated)
+        };
+        if !again && !cancel.is_cancelled() && result.as_ref().is_err_and(wants_login) {
+            let waiting = label.clone();
+            *i.parked.lock() = Some(OpJob {
+                label,
+                run: Some(run),
+                refresh,
+                again,
+            });
+            i.update(|s| {
+                s.op = None;
+                s.waits_for_login = Some(waiting);
+            });
+            if refresh.files || refresh.history {
+                let _ = i.local_tx.send(refresh);
+            }
+            continue;
+        }
         let message = match result {
             Ok(t) if t.is_empty() => None,
             Ok(t) => Some((MessageKind::Info, t)),
             Err(_) if cancel.is_cancelled() => {
-                Some((MessageKind::Info, format!("{} was cancelled", job.label)))
+                Some((MessageKind::Info, format!("{label} was cancelled")))
             }
-            Err(e) => Some((MessageKind::Error, format!("{} failed: {e:#}", job.label))),
+            Err(e) => Some((MessageKind::Error, format!("{label} failed: {e:#}"))),
         };
         i.update(|s| {
             s.op = None;
@@ -869,7 +1004,7 @@ fn op_loop(i: &Shared, rx: &Receiver<OpJob>) {
             }
         });
         std::thread::sleep(OP_GRACE);
-        let r = job.refresh;
+        let r = refresh;
         if r.files || r.history {
             let _ = i.local_tx.send(r);
         }

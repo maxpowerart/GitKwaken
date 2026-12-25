@@ -19,3 +19,5 @@ gk-status = { path = "../gk-status" }
 
 [dev-dependencies]
 tempfile = "3"
+# Signs the tokens of the test login provider; already in the tree through rustls.
+ring = "0.17"

@@ -1,0 +1,2 @@
+{"tagName":"revisionSyncTarget","data":{"remote":"","repository":"01a2af1223bf71b4a79251ace2a71c37","branch":"e726318bbc3fd75ac8733a7e030cc35b","branchName":"main","sourceRevision":"cd74c58077c65eb816aacbd2b1279e73e1e47716423b230e36d1ea8acedbbdf4","sourceRevisionNumber":2,"targetRevision":"cd74c58077c65eb816aacbd2b1279e73e1e47716423b230e36d1ea8acedbbdf4","targetRevisionNumber":2,"isLatest":1,"local":1,"remoteAvailable":1,"remoteAuthorized":0,"remoteUnauthenticated":1}}
+{"tagName":"complete","data":{"status":0,"error":{"errorCode":0,"message":"","traceLocations":[]}}}

@@ -5,6 +5,7 @@ use crate::model::{
     Branch, Files, Lock, Revision, RevisionDetails, StatusInfo, conflicts, has_conflicts, patch_of,
     user_names,
 };
+use crate::tool;
 use anyhow::{Context as _, Result, anyhow};
 use gk_cli::{CancelToken, CommandLog, Line, run_command_streaming};
 use gk_diff::FileDiff;
@@ -17,12 +18,6 @@ use std::time::Instant;
 
 /// The release line this client was written and tested against.
 pub const TESTED: (u32, u32) = (0, 16);
-
-/// Overrides where `lore` is looked for.
-pub const EXE_VAR: &str = "GITKWAKEN_LORE";
-
-/// Where the CLI can be downloaded, named in the "not found" message.
-pub const DOWNLOAD_URL: &str = "https://github.com/EpicGames/lore/releases";
 
 /// Which side of a conflict to take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +42,18 @@ impl LoreError {
             self.code,
             code::NOT_AUTHENTICATED | code::NOT_AUTHORIZED | code::TOKEN_NOT_FOUND
         )
+    }
+
+    /// Logging in is all that is missing (unlike a refused permission).
+    pub fn not_authenticated(&self) -> bool {
+        matches!(self.code, code::NOT_AUTHENTICATED | code::TOKEN_NOT_FOUND)
+    }
+
+    /// An error lore did not report itself.
+    fn told(code: i64, message: &str) -> Self {
+        let mut e = Self::new(code, &[], message, "");
+        e.code = code;
+        e
     }
 
     pub fn offline(&self) -> bool {
@@ -110,7 +117,7 @@ impl LoreError {
         let hint = match code {
             code::BRANCH_ADVANCED => "Sync first, then push again.",
             code::NOT_AUTHENTICATED | code::TOKEN_NOT_FOUND => {
-                "Log in with Repository > Log In to Lore Server."
+                "The Lore server wants you to log in."
             }
             code::LOCAL_MODIFICATIONS => "Commit or discard your changes first.",
             _ => "",
@@ -172,37 +179,6 @@ impl Version {
     }
 }
 
-/// Looks for the executable: `GITKWAKEN_LORE`, next to GitKwaken, `PATH`,
-/// then the folders lore's installer uses.
-pub fn find_lore() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os(EXE_VAR).filter(|v| !v.is_empty()) {
-        // Explicit: a wrong path is an error to show, not a reason to run
-        // some other lore.
-        return Some(PathBuf::from(p));
-    }
-    let name = if cfg!(windows) { "lore.exe" } else { "lore" };
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    if let Some(d) = std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(Path::to_path_buf))
-    {
-        dirs.push(d);
-    }
-    if let Some(p) = std::env::var_os("PATH") {
-        dirs.extend(std::env::split_paths(&p));
-    }
-    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
-    if let Some(h) = home.map(PathBuf::from) {
-        dirs.push(h.join("bin"));
-        dirs.push(h.join(".local").join("bin"));
-        dirs.push(h.join(".lore").join("bin"));
-    }
-    dirs.into_iter()
-        .filter(|d| d.is_absolute())
-        .map(|d| d.join(name))
-        .find(|p| p.is_file())
-}
-
 /// Whitespace and context of a diff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DiffOptions {
@@ -214,6 +190,8 @@ pub struct DiffOptions {
 /// Handle to the lore executable, bound to one folder. Clone freely.
 #[derive(Clone)]
 pub struct Lore {
+    /// `None`: whatever [`tool::find`] finds when a command starts, so a
+    /// lore that was just installed is used at once.
     exe: Option<PathBuf>,
     cwd: PathBuf,
     log: CommandLog,
@@ -225,7 +203,7 @@ type OnEvent<'a> = &'a mut (dyn FnMut(&Event) + Send);
 impl Lore {
     pub fn new(cwd: impl Into<PathBuf>, log: CommandLog) -> Self {
         Self {
-            exe: find_lore(),
+            exe: None,
             cwd: cwd.into(),
             log,
             env: Vec::new(),
@@ -243,17 +221,28 @@ impl Lore {
         self
     }
 
+    pub fn log(&self) -> &CommandLog {
+        &self.log
+    }
+
     pub fn cwd(&self) -> &Path {
         &self.cwd
     }
 
     fn command(&self) -> Result<Command> {
-        let exe = self.exe.as_ref().ok_or_else(|| {
-            anyhow!(
-                "The lore command line tool was not found. Install it from {DOWNLOAD_URL} \
-                 and put it on PATH, or set {EXE_VAR} to its full path."
-            )
-        })?;
+        let exe = match &self.exe {
+            Some(e) => e.clone(),
+            None => {
+                let (exe, source) = tool::find().ok_or(tool::Missing)?;
+                if source == tool::Source::Settings && !exe.is_file() {
+                    return Err(anyhow!(
+                        "The lore program named in Settings does not exist: {}",
+                        exe.display()
+                    ));
+                }
+                exe
+            }
+        };
         let mut c = Command::new(exe);
         c.current_dir(&self.cwd);
         for (k, v) in &self.env {
@@ -461,6 +450,17 @@ impl Lore {
     /// ones. Returns whether conflicts are left to resolve.
     pub fn sync(&self, c: &CancelToken, e: OnEvent<'_>) -> Result<bool> {
         let ev = self.run(&["sync"], c, e)?;
+        // Without the server lore syncs to what it has and reports success.
+        if let Some(t) = ev.iter().find(|e| e.is("revisionSyncTarget")) {
+            if t.flag("remoteUnauthenticated") {
+                return Err(LoreError::told(code::NOT_AUTHENTICATED, "Not authenticated").into());
+            }
+            // A server that is down counts as available, but not as authorized.
+            if t.data.get("remoteAuthorized").is_some() && !t.flag("remoteAuthorized") {
+                let m = "The Lore server cannot be reached";
+                return Err(LoreError::told(code::NOT_CONNECTED, m).into());
+            }
+        }
         Ok(has_conflicts(&ev))
     }
 
@@ -544,14 +544,16 @@ impl Lore {
 
     // ----- identity -----
 
-    /// Logs in through the browser; the address to open is in the events.
+    /// Logs in through the browser. The caller opens it: the address and the
+    /// code to compare are in the `authUrl` event. Waits until the user has
+    /// approved, `c` is cancelled or the time for it is over.
     pub fn login(
         &self,
         url: Option<&str>,
         c: &CancelToken,
         e: OnEvent<'_>,
     ) -> Result<Option<String>> {
-        let mut args = vec!["login"];
+        let mut args = vec!["login", "--no-browser"];
         args.extend(url);
         let ev = self.run(&args, c, e)?;
         Ok(ev.iter().rev().find(|e| e.is("authUserInfo")).map(|e| {
@@ -718,18 +720,6 @@ mod tests {
         assert!(Targets::write(Path::new("/w"), &["a\nb".into()]).is_err());
     }
 
-    #[test]
-    fn missing_executable_says_what_to_do() {
-        let l = Lore {
-            exe: None,
-            cwd: ".".into(),
-            log: CommandLog::default(),
-            env: Vec::new(),
-        };
-        let e = l.version().unwrap_err().to_string();
-        assert!(e.contains("not found") && e.contains(EXE_VAR), "{e}");
-    }
-
     fn failure(name: &str, exit: i64) -> LoreError {
         let p = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/{name}.jsonl"));
         let ev = event::parse_events(&std::fs::read_to_string(p).unwrap());
@@ -769,5 +759,10 @@ mod tests {
             "lore failed with exit code 3"
         );
         assert!(LoreError::new(16, &[], "", "").needs_login());
+        let e = failure("error-not-authenticated", 16);
+        assert!(e.not_authenticated() && e.needs_login());
+        assert!(e.message.starts_with("Not authenticated"), "{}", e.message);
+        let e = LoreError::new(17, &[], "", "");
+        assert!(e.needs_login() && !e.not_authenticated());
     }
 }

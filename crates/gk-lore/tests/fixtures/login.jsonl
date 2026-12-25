@@ -1,0 +1,5 @@
+{"tagName":"authUrl","data":{"url":"http://127.0.0.1:42350/device","userCode":"WDJB-MJHT"}}
+{"tagName":"authPending","data":{"elapsedSecs":0,"intervalSecs":1,"remainingSecs":599}}
+{"tagName":"authPending","data":{"elapsedSecs":1,"intervalSecs":1,"remainingSecs":598}}
+{"tagName":"authUserInfo","data":{"id":"u-ann","name":"ann"}}
+{"tagName":"complete","data":{"status":0,"error":{"errorCode":0,"message":"","traceLocations":[]}}}

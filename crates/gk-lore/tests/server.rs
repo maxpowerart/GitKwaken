@@ -7,6 +7,8 @@
 //!
 //! The server listens on 127.0.0.1 only; every file is in a temp folder.
 
+mod issuer;
+
 use gk_cli::{CancelToken, CommandLog};
 use gk_core::Load;
 use gk_lore::client::DiffOptions;
@@ -72,6 +74,10 @@ fn free_port() -> u16 {
 
 impl Server {
     fn start() -> Option<Server> {
+        Self::start_with("")
+    }
+
+    fn start_with(config: &str) -> Option<Server> {
         let (lore, exe) = binaries()?;
         let dir = tempfile::tempdir().unwrap();
         let (port, http) = (free_port(), free_port());
@@ -90,7 +96,7 @@ impl Server {
                  [server.grpc_internal]\nhost = \"127.0.0.1\"\n\
                  [server.http]\nhost = \"127.0.0.1\"\nport = {http}\n\
                  [immutable_store.local]\npath = \"{store}\"\n\
-                 [mutable_store.local]\npath = \"{store}\"\n"
+                 [mutable_store.local]\npath = \"{store}\"\n{config}"
             ),
         )
         .unwrap();
@@ -534,4 +540,116 @@ fn session_follows_the_working_copy() {
     assert!(!s.snapshot().remote.online() && !s.snapshot().remote.locks.is_empty());
     assert!(alice.history(None, false, 5).unwrap().len() >= 2);
     alice.status(true).unwrap();
+    let e = alice.sync(&c, &mut |_| {}).unwrap_err();
+    assert!(e.to_string().contains("cannot be reached"), "{e}");
+}
+
+/// Logs in as the UI does; the test provider approves after two polls.
+fn login(l: &Lore, url: &str) -> Vec<Event> {
+    let mut seen = Vec::new();
+    let who = l
+        .login(Some(url), &CancelToken::new(), &mut |e| {
+            seen.push(e.clone())
+        })
+        .unwrap();
+    assert_eq!(who.as_deref(), Some("ann"));
+    seen
+}
+
+#[test]
+fn login_when_the_server_wants_one() {
+    if binaries().is_none() {
+        return;
+    }
+    let provider = issuer::Issuer::start(0, 2);
+    let server = Server::start_with(&provider.server_config()).unwrap();
+    let c = CancelToken::new();
+    let no = &mut |_: &Event| {};
+    let refused = |e: anyhow::Error| {
+        let e = e.downcast::<LoreError>().unwrap();
+        assert!(e.not_authenticated(), "{e}");
+    };
+    let dir = server.path("ann");
+    std::fs::create_dir_all(&dir).unwrap();
+    let ann = server.client(&dir);
+    let url = server.url();
+    refused(
+        server
+            .client(server.dir.path())
+            .clone_repo(&url, &server.path("x"), None, None, &c, no)
+            .unwrap_err(),
+    );
+
+    // The page and the code are told while lore waits.
+    let ev = login(&ann, &url);
+    let auth = ev.iter().find(|e| e.is("authUrl")).unwrap();
+    assert_eq!(auth.str("url"), format!("{}/device", provider.url));
+    assert_eq!(auth.str("userCode"), issuer::CODE);
+    assert!(ev.iter().any(|e| e.is("authPending")));
+
+    ann.run(&["repository", "create", &url], &c, no).unwrap();
+    std::fs::write(dir.join("a.txt"), "1\n").unwrap();
+    commit(&ann, &["a.txt"], "One");
+    ann.push(&c, no).unwrap();
+    ann.lock(&list(&["a.txt"]), &c, no).unwrap();
+    std::fs::write(dir.join("a.txt"), "2\n").unwrap();
+    commit(&ann, &["a.txt"], "Two");
+
+    // The login is gone (expired, or removed): the session says so, and an
+    // operation waits for the next one.
+    ann.run(&["auth", "clear"], &c, no).unwrap();
+    refused(ann.sync(&c, no).unwrap_err());
+    let s = LoreSession::open_with(LoreRepo::open(&dir).unwrap(), ann.clone(), None, || {});
+    wait(&s, "login needed", |s| {
+        (s.loaded && s.remote.login_needed).then_some(())
+    });
+    let push = |s: &LoreSession| {
+        s.run_op("Push", Refresh::ALL, |l, c, e| {
+            l.push(c, e).map(|_| "pushed".into())
+        });
+        wait(s, "waits", |s| s.waits_for_login.clone())
+    };
+    assert_eq!(push(&s), "Push");
+    assert!(s.snapshot().messages.is_empty() && s.snapshot().op.is_none());
+    s.login_finished(false);
+    let m = wait(&s, "given up", |s| s.messages.last().cloned());
+    assert_eq!(m.text, "Push failed: not logged in to the Lore server");
+    assert_eq!(s.snapshot().waits_for_login, None);
+
+    push(&s);
+    login(&server.client(server.dir.path()), &url);
+    s.login_finished(true);
+    wait(&s, "pushed", |s| {
+        (s.messages.last()?.text == "pushed").then_some(())
+    });
+    wait(&s, "locks with owner", |s| {
+        let l = s.remote.lock_of(&s.info.branch_id, "a.txt")?;
+        (s.remote.is_mine(l) && s.remote.owner_name(l) == "ann").then_some(())
+    });
+    assert!(!s.snapshot().remote.login_needed);
+    wait(&s, "author names", |s| {
+        let author = &s.history.first()?.author;
+        (author == "u-ann" && s.remote.names.get(author)? == "ann").then_some(())
+    });
+}
+
+#[test]
+fn a_login_can_be_cancelled() {
+    if binaries().is_none() {
+        return;
+    }
+    let provider = issuer::Issuer::start(0, u32::MAX);
+    let server = Server::start_with(&provider.server_config()).unwrap();
+    let c = CancelToken::new();
+    let c2 = c.clone();
+    let started = Instant::now();
+    let r = server
+        .client(server.dir.path())
+        .login(Some(&server.url()), &c, &mut |e| {
+            if e.is("authPending") {
+                c2.cancel();
+            }
+        });
+    assert!(r.is_err() && c.is_cancelled());
+    assert!(started.elapsed() < Duration::from_secs(30));
 }

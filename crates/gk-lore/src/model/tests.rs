@@ -290,3 +290,23 @@ fn git_dates_in_every_format() {
         assert_eq!(ms(v.into()), None, "the time of Lore is shown");
     }
 }
+
+#[test]
+fn a_missing_login_is_recognized() {
+    let ev = load("status-not-authenticated");
+    let s = StatusInfo::from_events(&ev).unwrap();
+    assert!(s.remote_unauthenticated && !s.remote_available);
+    // `lore sync` reports success without it.
+    let ev = load("sync-not-authenticated");
+    let t = ev.iter().find(|e| e.is("revisionSyncTarget")).unwrap();
+    assert!(t.flag("remoteUnauthenticated"));
+    assert_eq!(ev.last().unwrap().int("status"), 0);
+    let ev = load("login");
+    let texts: Vec<String> = ev.iter().filter_map(crate::event::progress_text).collect();
+    assert_eq!(texts.len(), 1);
+    assert!(
+        texts[0].ends_with("/device with code WDJB-MJHT"),
+        "{texts:?}"
+    );
+    assert!(ev.iter().any(|e| e.is("authUserInfo")));
+}

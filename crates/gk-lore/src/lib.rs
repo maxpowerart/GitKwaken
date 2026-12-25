@@ -15,6 +15,7 @@ pub mod model;
 pub mod patch;
 pub mod repo;
 pub mod session;
+pub mod tool;
 
 pub use client::{Lore, LoreError, Side};
 pub use event::Event;

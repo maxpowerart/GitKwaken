@@ -2614,6 +2614,7 @@ dependencies = [
  "gk-status",
  "jiff",
  "parking_lot",
+ "ring",
  "serde_json",
  "tempfile",
  "toml",
