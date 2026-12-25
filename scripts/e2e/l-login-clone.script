@@ -1,0 +1,19 @@
+# Cloning from a server that wants a login: log in, and the clone starts again.
+wait 3000
+key P ctrl shift
+wait 400
+type Clone repository
+wait 300
+key Enter
+wait 800
+type lore://127.0.0.1:$PORT/login
+key Tab
+key A ctrl
+type $WORK/logins
+wait 400
+key Enter
+wait 4000
+shot $OUT/login-clone.png
+wait 9000
+shot $OUT/login-cloned.png
+exit

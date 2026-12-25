@@ -49,7 +49,12 @@ fetch() { # product sha256
   else
     tar -C "$dir" -xzf "$DEST/$file"
   fi
-  rm "$DEST/$file"
+  # The archive of the command line tool stays: the UI tests install it.
+  if [ "$1" = lore ]; then
+    mkdir -p "$DEST/archive" && mv "$DEST/$file" "$DEST/archive/"
+  else
+    rm "$DEST/$file"
+  fi
   # Some archives hold a top folder, some do not.
   local found
   found="$(find "$dir" -type f -name "$1$exe" | head -n 1)"

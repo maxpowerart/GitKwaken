@@ -53,6 +53,9 @@ jobs:
       - name: Build release (app + gk-bench)
         run: cargo build --release --locked -p gk-app -p gk-bench
 
+      - name: Build the test login provider (lore suite)
+        run: cargo build --release --locked -p gk-lore --example fake_issuer
+
       - name: Lore tools for the lore suite
         shell: bash
         run: bash scripts/fetch-lore.sh

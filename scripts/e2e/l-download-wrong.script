@@ -1,0 +1,7 @@
+# A damaged archive: refused, and the offer stays.
+wait 3000
+shot $OUT/download-offer.png
+click 340 164
+wait 2500
+shot $OUT/download-wrong.png
+exit

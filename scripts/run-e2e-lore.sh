@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # End-to-end UI tests for Lore working copies, against a real Lore server on
 # 127.0.0.1: clone, stage and commit, push, sync, branches, merge with a
-# conflict, locks, history, working without the server. Drives the real app
+# conflict, locks, history, login, download of lore, working without the
+# server. Drives the real app
 # through scripted input (GK_DX11_INPUT_SCRIPT) and checks the working copies
 # with the lore command line tool.
 # Needs lore and loreserver from scripts/fetch-lore.sh (or GITKWAKEN_LORE and
 # GITKWAKEN_LORESERVER); without them the suite is skipped, or fails when
 # GITKWAKEN_REQUIRE_LORE is set.
+# The login needs target/release/examples/fake_issuer.exe next to the app:
+#   cargo build --release -p gk-lore --example fake_issuer
 # Usage: scripts/run-e2e-lore.sh <path to gitkwaken.exe> [scenario filter]
 set -uo pipefail
 EXE="$1"
@@ -26,13 +29,20 @@ fi
 mkdir -p "$(dirname "$WORK")"
 if ! mkdir "$WORK.lock" 2>/dev/null; then echo "another run of this suite is active ($WORK.lock)"; exit 3; fi
 server_pid=
+issuer_pid=
+stop_issuer() {
+  [ -n "$issuer_pid" ] || return 0
+  kill "$issuer_pid" 2>/dev/null
+  wait "$issuer_pid" 2>/dev/null
+  issuer_pid=
+}
 stop_server() {
   [ -n "$server_pid" ] || return 0
   kill "$server_pid" 2>/dev/null
   wait "$server_pid" 2>/dev/null
   server_pid=
 }
-trap 'stop_server; rmdir "$WORK.lock" 2>/dev/null' EXIT
+trap 'stop_server; stop_issuer; rmdir "$WORK.lock" 2>/dev/null' EXIT
 OUT="$WORK/shots"
 rm -rf "$WORK"; mkdir -p "$OUT" "$WORK/config"
 W="$(cygpath -m "$WORK")"
@@ -45,9 +55,10 @@ want() { [ -z "$FILTER" ] || [[ "$1" == *"$FILTER"* ]]; }
 export GITKWAKEN_LORE="$(cygpath -w "$LORE")"
 export LORE_GLOBAL_PATH="$W/global" LORE_AUTH_PATH="$W/auth" LORE_AUTH_STORE=fallback LORE_USE_SERVICE=0
 unset LORE_ENV
+export GITKWAKEN_NO_BROWSER=1
 
 listening() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
-start_server() {
+start_server() { # [more configuration]
   local try
   for try in 1 2 3; do
     PORT=$((20000 + RANDOM % 10000)); local http=$((PORT + 10001))
@@ -69,6 +80,7 @@ port = $http
 path = "$W/store"
 [mutable_store.local]
 path = "$W/store"
+${1:-}
 TOML
     (cd "$WORK" && exec "$SERVER" --config "$W/config") > "$WORK/server.log" 2>&1 < /dev/null &
     server_pid=$!
@@ -229,6 +241,70 @@ if want history; then
   project history
   run l-history history/ann history
   [ -s "$OUT/history.png" ] && ok history || bad history "no screenshot"
+fi
+
+# ---------------------------------------------------------------- download of lore
+# A computer without lore: the app installs the release it is pinned to, from
+# a folder here instead of GitHub, and refuses anything else.
+if want download; then
+  zip="$(ls "$(dirname "$LORE")"/archive/lore-v*.zip 2>/dev/null | head -n 1)"
+  if [ -z "$zip" ]; then
+    bad download "no archive next to $LORE; delete the folder and run scripts/fetch-lore.sh"
+  else
+    project download
+    printf "speed = 3\n" > "$WORK/download/ann/src/player.txt"
+    mkdir -p "$WORK/releases" "$WORK/wrong" "$WORK/home/AppData/Local"
+    cp "$zip" "$WORK/releases/"
+    head -c 1000000 "$zip" > "$WORK/wrong/$(basename "$zip")"
+    bare="$(dirname "$(command -v git)"):/usr/bin:/c/Windows/System32:/c/Windows"
+    for s in wrong releases; do
+      run l-download-$s download/ann status GITKWAKEN_LORE= PATH="$bare" \
+        USERPROFILE="$(cygpath -w "$WORK/home")" GITKWAKEN_LORE_DOWNLOAD="$W/$s"
+    done
+    [ -z "$(ls -A "$WORK/cfg-l-download-wrong/tools" 2>/dev/null)" ] \
+      && ok download-wrong-file || bad download-wrong-file "$(ls -R "$WORK/cfg-l-download-wrong/tools")"
+    t="$WORK/cfg-l-download-releases/tools"
+    [ "$(ls "$t")" = lore-0.16.0 ] && cmp -s "$t/lore-0.16.0/lore.exe" "$LORE" \
+      && [ -s "$t/lore-0.16.0/LICENSE.txt" ] && [ -s "$WORK/cfg-l-download-releases/settings.toml" ] \
+      && [[ "$(lj download/ann --offline status)" == *'"flagStaged":true'* ]] \
+      && ok download || bad download "$(ls -R "$t") $(lj download/ann --offline status)"
+  fi
+fi
+
+# ---------------------------------------------------------------- login
+# A server with a login provider; the provider approves after some polls. The
+# push that needs the login goes on after it, and so does a clone.
+if want login; then
+  issuer="$(dirname "$EXE")/examples/fake_issuer.exe"
+  if [ ! -f "$issuer" ]; then
+    bad login "$issuer is missing: cargo build --release -p gk-lore --example fake_issuer"
+  else
+    stop_server
+    "$issuer" $((30001 + RANDOM % 5000)) 5 > "$WORK/issuer.toml" &
+    issuer_pid=$!
+    for _ in $(seq 1 50); do [ -s "$WORK/issuer.toml" ] && break; sleep 0.1; done
+    start_server "$(cat "$WORK/issuer.toml")"
+    a="$WORK/login/ann" u="lore://127.0.0.1:$PORT/login"
+    mkdir -p "$a" "$WORK/logins"
+    {
+      l login login --no-browser "$u"
+      l login/ann repository create "$u"
+      echo one > "$a/a.txt"
+      l login/ann stage --scan a.txt && l login/ann commit "One" && l login/ann push
+      echo two > "$a/a.txt"
+      l login/ann stage --scan a.txt && l login/ann commit "Two"
+      l login/ann auth clear
+    } > "$WORK/login.log" || { echo "ABORT: cannot set up login"; cat "$WORK/login.log"; exit 2; }
+    run l-login login/ann history
+    [ "$(number login/ann --remote)" = 2 ] && ok login-push || bad login-push "$(message login/ann --remote)"
+    l login/ann auth clear > /dev/null
+    run l-login-clone login/ann status
+    [ -f "$WORK/logins/login/a.txt" ] && ok login-clone || bad login-clone "no working copy"
+    l login/ann auth clear > /dev/null
+    stop_server
+    stop_issuer
+    start_server
+  fi
 fi
 
 # ---------------------------------------------------------------- no server

@@ -1,0 +1,8 @@
+# Push: the server wants a login first, and the push goes on after it.
+wait 4000
+click 156 82
+wait 3000
+shot $OUT/login-dialog.png
+wait 7000
+shot $OUT/login-done.png
+exit
