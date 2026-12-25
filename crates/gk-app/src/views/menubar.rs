@@ -6,7 +6,8 @@
 use crate::app::{Action, Shared};
 use crate::dialogs::{Dialog, GlobalDialog};
 use crate::keymap::{Act, Keymap};
-use crate::tab::{RepoTab, View};
+use crate::lore::{self, LoreCmd};
+use crate::tab::{Tab, View};
 use crate::views::history::keys;
 use crate::views::palette::{self, Cmd};
 use egui::Ui;
@@ -164,7 +165,7 @@ fn check(ui: &mut Ui, on: &mut bool, label: &str) -> bool {
 
 pub struct MenuCtx<'a> {
     pub km: &'a Keymap,
-    pub tab: Option<&'a mut RepoTab>,
+    pub tab: Option<&'a mut Tab>,
     pub active: usize,
     pub tabs: usize,
     /// Help-menu update entry (label, enabled, action): one fixed slot.
@@ -185,11 +186,22 @@ pub fn show(ui: &mut Ui, mc: MenuCtx, shared: &mut Shared) -> MenuOut {
     let mut bar = Vec::new();
     let k = |a: Act| km.text(a);
     let none = String::new;
+    let any = tab.is_some();
+    let current = tab.as_ref().map(|t| t.path().to_path_buf());
+    // The menus below act on a git repository; a Lore one fills them with
+    // its own entries.
+    let (tab, mut lore_tab) = match tab {
+        Some(Tab::Git(t)) => (Some(&mut **t), None),
+        Some(Tab::Lore(t)) => (None, Some(&mut **t)),
+        None => (None, None),
+    };
+    let lore_snap = lore_tab.as_ref().map(|t| t.session.snapshot());
+    let lore = lore_tab.as_deref().zip(lore_snap.as_ref());
+    let mut lore_cmd: Option<LoreCmd> = None;
     let repo = tab.is_some();
     let mut out = MenuOut::default();
     let mut cmd: Option<Cmd> = None;
     let mut set = |c: Cmd| cmd = Some(c);
-    let current = tab.as_ref().map(|t| t.path.clone());
 
     egui::MenuBar::new().ui(ui, |ui| {
         top(ui, &mut bar, "File", |ui| {
@@ -212,10 +224,25 @@ pub fn show(ui: &mut Ui, mc: MenuCtx, shared: &mut Shared) -> MenuOut {
                 "Bookmarks and recent",
             );
             ui.separator();
-            if item(ui, "Show in Explorer", none(), repo) {
-                set(Cmd::Explorer);
+            // A folder that is both opens as git; this is the way to the other.
+            if let Some(t) = &tab
+                && t.path.join(".lore").join("config.toml").is_file()
+                && item(
+                    ui,
+                    "Open the Lore working copy of this folder",
+                    none(),
+                    true,
+                )
+            {
+                shared.actions.push(Action::OpenRepo(t.path.join(".lore")));
             }
-            if item(ui, "Close tab", k(Act::CloseTab), repo) {
+            if item(ui, "Show in Explorer", none(), any) {
+                match lore {
+                    Some(_) => lore_cmd = Some(LoreCmd::Explorer),
+                    None => set(Cmd::Explorer),
+                }
+            }
+            if item(ui, "Close tab", k(Act::CloseTab), any) {
                 shared.actions.push(Action::CloseTab(active));
             }
             ui.separator();
@@ -225,6 +252,17 @@ pub fn show(ui: &mut Ui, mc: MenuCtx, shared: &mut Shared) -> MenuOut {
         });
 
         top(ui, &mut bar, "Edit", |ui| {
+            if let Some((t, _)) = lore {
+                let some = t.history.selected.is_some();
+                if item(ui, "Copy hash of the selected revision", none(), some) {
+                    lore_cmd = Some(LoreCmd::CopyHash);
+                }
+                ui.separator();
+                if item(ui, "Command palette…", k(Act::Palette), true) {
+                    out.toggle_palette = true;
+                }
+                return;
+            }
             if item(ui, "Undo last operation…", none(), repo) {
                 set(Cmd::Dialog(|_| Dialog::undo()));
             }
@@ -248,13 +286,17 @@ pub fn show(ui: &mut Ui, mc: MenuCtx, shared: &mut Shared) -> MenuOut {
         });
 
         top(ui, &mut bar, "View", |ui| {
+            for e in lore.iter().flat_map(|(t, _)| t.view_menu()) {
+                lore_cmd = lore::menu_entry(ui, km, &e).or(lore_cmd.take());
+            }
             let view = tab.as_ref().map(|t| t.view);
-            for (label, v, act) in [
+            let git_views = [
                 ("File Status", View::FileStatus, Some(Act::ViewStatus)),
                 ("History", View::History, Some(Act::ViewHistory)),
                 ("Search", View::Search, Some(Act::ViewSearch)),
                 ("Reflog", View::Reflog, None),
-            ] {
+            ];
+            for (label, v, act) in git_views.into_iter().filter(|_| lore.is_none()) {
                 let mark = if view == Some(v) { "● " } else { "    " };
                 if item(
                     ui,
@@ -276,8 +318,11 @@ pub fn show(ui: &mut Ui, mc: MenuCtx, shared: &mut Shared) -> MenuOut {
                 ui.close();
             }
             ui.separator();
-            if item(ui, "Refresh", k(Act::Refresh), repo) {
-                set(Cmd::Refresh);
+            if item(ui, "Refresh", k(Act::Refresh), any) {
+                match lore {
+                    Some(_) => lore_cmd = Some(LoreCmd::Refresh),
+                    None => set(Cmd::Refresh),
+                }
             }
             if item(ui, "Next tab", k(Act::NextTab), tabs > 1) {
                 shared.actions.push(Action::SelectTab((active + 1) % tabs));
@@ -290,6 +335,19 @@ pub fn show(ui: &mut Ui, mc: MenuCtx, shared: &mut Shared) -> MenuOut {
         });
 
         top(ui, &mut bar, "Repository", |ui| {
+            if let Some((t, s)) = lore {
+                for e in t.repository_menu(s) {
+                    match e {
+                        Some(e) => {
+                            lore_cmd = lore::menu_entry(ui, km, &e).or(lore_cmd.take());
+                        }
+                        None => {
+                            ui.separator();
+                        }
+                    }
+                }
+                return;
+            }
             ui.add_enabled_ui(repo, |ui| {
                 if item(ui, "Fetch…", k(Act::Fetch), true) {
                     set(Cmd::Dialog(Dialog::fetch));
@@ -367,6 +425,19 @@ pub fn show(ui: &mut Ui, mc: MenuCtx, shared: &mut Shared) -> MenuOut {
         });
 
         top(ui, &mut bar, "Actions", |ui| {
+            if let Some((t, s)) = lore {
+                for e in t.actions_menu(s) {
+                    match e {
+                        Some(e) => {
+                            lore_cmd = lore::menu_entry(ui, km, &e).or(lore_cmd.take());
+                        }
+                        None => {
+                            ui.separator();
+                        }
+                    }
+                }
+                return;
+            }
             ui.add_enabled_ui(repo, |ui| {
                 if item(ui, "Commit…", k(Act::Commit), true) {
                     set(Cmd::Commit);
@@ -437,15 +508,22 @@ pub fn show(ui: &mut Ui, mc: MenuCtx, shared: &mut Shared) -> MenuOut {
             if item(ui, "Options…", k(Act::Settings), true) {
                 set(Cmd::Global(GlobalDialog::settings));
             }
-            if item(ui, "Authentication…", none(), repo) {
-                set(Cmd::Dialog(Dialog::authentication));
+            if lore.is_none() {
+                if item(ui, "Authentication…", none(), repo) {
+                    set(Cmd::Dialog(Dialog::authentication));
+                }
+                ui.separator();
+                if item(ui, "Git console…", none(), repo) {
+                    set(Cmd::Dialog(|_| Dialog::console()));
+                }
+            } else if item(ui, "Log in to Lore server…", none(), true) {
+                lore_cmd = Some(LoreCmd::Login);
             }
-            ui.separator();
-            if item(ui, "Git console…", none(), repo) {
-                set(Cmd::Dialog(|_| Dialog::console()));
-            }
-            if item(ui, "Open terminal", none(), repo) {
-                set(Cmd::Terminal);
+            if item(ui, "Open terminal", none(), any) {
+                match lore {
+                    Some(_) => lore_cmd = Some(LoreCmd::Terminal),
+                    None => set(Cmd::Terminal),
+                }
             }
             if item(ui, "Edit global git config…", none(), true) {
                 set(Cmd::Global(GlobalDialog::edit_global_config));
@@ -474,6 +552,9 @@ pub fn show(ui: &mut Ui, mc: MenuCtx, shared: &mut Shared) -> MenuOut {
     });
     switch_on_hover(ui.ctx(), &bar);
 
+    if let (Some(t), Some(c)) = (lore_tab.as_mut(), lore_cmd) {
+        t.exec(&ui.ctx().clone(), c, shared);
+    }
     if let Some(c) = cmd {
         let snap = tab.as_ref().map(|t| t.session.snapshot());
         let ctx = ui.ctx().clone();

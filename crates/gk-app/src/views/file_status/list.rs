@@ -65,6 +65,9 @@ pub enum Ev {
     IgnoreCustom(String),
     /// Open the file's diff in the configured external diff tool.
     ExternalDiff(String),
+    /// Lore: take or give back the locks of these files.
+    Lock(Vec<String>),
+    Unlock(Vec<String>),
 }
 
 /// Status filter chips: (bit, code, label). A mask of 0 shows everything.
@@ -125,6 +128,16 @@ pub struct ListState {
     view_h: f32,
 }
 
+/// A lock shown on a file of a Lore repository.
+pub struct LockMark {
+    /// Held by the logged-in user.
+    pub mine: bool,
+    pub text: String,
+}
+
+/// Finds the lock on a path.
+pub type LockOf<'a> = &'a dyn Fn(&str) -> Option<LockMark>;
+
 /// Inputs for rendering a list.
 pub struct ListCtx<'a> {
     pub side: Side,
@@ -142,6 +155,9 @@ pub struct ListCtx<'a> {
     pub has_diff_tool: bool,
     /// Extra row height (comfortable density adds more).
     pub row_pad: f32,
+    /// Set for a Lore repository: locks are shown, and the menus offer what
+    /// Lore can do instead of the git actions.
+    pub lore: Option<LockOf<'a>>,
 }
 
 impl ListState {
@@ -526,7 +542,25 @@ pub fn show(ui: &mut Ui, ls: &mut ListState, c: &ListCtx, out: &mut Vec<Ev>) {
                     );
                     x += 20.0 * k;
                     let (dir, name) = crate::views::diff::split_path(path);
-                    let clip = painter.with_clip_rect(rect.intersect(vis));
+                    let lock = c.lore.and_then(|f| f(path));
+                    let mut text_rect = rect.intersect(vis);
+                    if let Some(l) = &lock {
+                        let side = (body_font.size * 1.15).round();
+                        text_rect.max.x -= side + 6.0;
+                        crate::icons::paint(
+                            &painter,
+                            crate::icons::Icon::Lock,
+                            Rect::from_center_size(
+                                pos2(rect.right() - 4.0 - side / 2.0, cy),
+                                vec2(side, side),
+                            ),
+                            crate::icons::Colors::mono(crate::contrast::secondary_on(
+                                if l.mine { p.added_fg } else { p.conflict },
+                                row_bg,
+                            )),
+                        );
+                    }
+                    let clip = painter.with_clip_rect(text_rect);
                     let g = clip.layout_no_wrap(name.to_string(), body_font.clone(), name_color);
                     let w = g.size().x;
                     clip.galley(pos2(x, cy - g.size().y / 2.0), g, name_color);
@@ -565,7 +599,11 @@ pub fn show(ui: &mut Ui, ls: &mut ListState, c: &ListCtx, out: &mut Vec<Ev>) {
                             path: path.clone(),
                         });
                     }
-                    let resp = if let Kind::Conflict(k) = e.kind {
+                    let resp = if let Some(l) = lock {
+                        resp.on_hover_text(format!("{path}\n{}", l.text))
+                    } else if c.lore.is_some() && matches!(e.kind, Kind::Conflict(_)) {
+                        resp.on_hover_text(format!("{path}\nConflict: resolve it, then commit"))
+                    } else if let Kind::Conflict(k) = e.kind {
                         resp.on_hover_text(format!("{path}\nConflict: {}", k.label()))
                     } else if c.tree {
                         resp.on_hover_text(path.as_str())
@@ -856,6 +894,9 @@ fn kind_of<'a>(c: &'a ListCtx, path: &str) -> Option<&'a Entry> {
 }
 
 fn file_menu(ui: &mut Ui, c: &ListCtx, targets: &[String], out: &mut Vec<Ev>) {
+    if let Some(lock_of) = c.lore {
+        return lore_menu(ui, c, targets, lock_of, out);
+    }
     let mut emit = |ui: &mut Ui, ev: Ev| {
         out.push(ev);
         ui.close();
@@ -1024,7 +1065,120 @@ fn shortcut_button(ctx: &egui::Context, text: String, act: Act) -> egui::Button<
     }
 }
 
+/// File menu in a Lore repository.
+fn lore_menu(ui: &mut Ui, c: &ListCtx, targets: &[String], lock_of: LockOf, out: &mut Vec<Ev>) {
+    let mut emit = |ui: &mut Ui, ev: Ev| {
+        out.push(ev);
+        ui.close();
+    };
+    let n = targets.len();
+    let label = |verb: &str| match n {
+        1 => verb.to_string(),
+        _ => format!("{verb} {n} files"),
+    };
+    let kinds: Vec<Kind> = targets
+        .iter()
+        .filter_map(|t| kind_of(c, t).map(|e| e.kind))
+        .collect();
+    let conflicts = kinds
+        .iter()
+        .filter(|k| matches!(k, Kind::Conflict(_)))
+        .count();
+    let ctx = ui.ctx().clone();
+    if conflicts > 0 {
+        ui.add_enabled_ui(conflicts == n, |ui| {
+            if ui.button("Resolve using mine").clicked() {
+                emit(ui, Ev::ResolveOurs(targets.to_vec()));
+            }
+            if ui.button("Resolve using theirs").clicked() {
+                emit(ui, Ev::ResolveTheirs(targets.to_vec()));
+            }
+            if ui
+                .button("Mark resolved (keep the file as it is)")
+                .clicked()
+            {
+                emit(ui, Ev::MarkResolved(targets.to_vec()));
+            }
+        });
+    } else {
+        let verb = match c.side {
+            Side::Unstaged => "Stage",
+            Side::Staged => "Unstage",
+        };
+        if ui
+            .add(shortcut_button(&ctx, label(verb), Act::FileToggle))
+            .clicked()
+        {
+            emit(ui, Ev::Toggle(targets.to_vec()));
+        }
+        if c.side == Side::Unstaged
+            && ui
+                .add(shortcut_button(
+                    &ctx,
+                    label("Discard") + "…",
+                    Act::FileDiscard,
+                ))
+                .clicked()
+        {
+            let (untracked, tracked): (Vec<String>, Vec<String>) = targets
+                .iter()
+                .cloned()
+                .partition(|t| kind_of(c, t).is_some_and(|e| e.kind == Kind::Untracked));
+            emit(ui, Ev::Discard { tracked, untracked });
+        }
+    }
+    ui.separator();
+    let locked = targets.iter().filter(|t| lock_of(t).is_some()).count();
+    if ui
+        .add_enabled(locked < n, egui::Button::new(label("Lock")))
+        .on_hover_text("Tell the others that you are editing this. Lore does not stop them.")
+        .clicked()
+    {
+        emit(
+            ui,
+            Ev::Lock(
+                targets
+                    .iter()
+                    .filter(|t| lock_of(t).is_none())
+                    .cloned()
+                    .collect(),
+            ),
+        );
+    }
+    if ui
+        .add_enabled(locked > 0, egui::Button::new(label("Unlock")))
+        .clicked()
+    {
+        emit(
+            ui,
+            Ev::Unlock(
+                targets
+                    .iter()
+                    .filter(|t| lock_of(t).is_some())
+                    .cloned()
+                    .collect(),
+            ),
+        );
+    }
+    ui.separator();
+    if let [p] = targets {
+        if ui.button("Open file").clicked() {
+            emit(ui, Ev::Open(p.clone()));
+        }
+        if ui.button("Show in Explorer").clicked() {
+            emit(ui, Ev::Reveal(p.clone()));
+        }
+    }
+    let copy = if n == 1 { "Copy path" } else { "Copy paths" };
+    if ui.button(copy).clicked() {
+        emit(ui, Ev::Copy(targets.join("\n")));
+    }
+}
+
 fn dir_menu(ui: &mut Ui, c: &ListCtx, dir: &str, files: &[String], out: &mut Vec<Ev>) {
+    if let Some(lock_of) = c.lore {
+        return lore_menu(ui, c, files, lock_of, out);
+    }
     let mut emit = |ui: &mut Ui, ev: Ev| {
         out.push(ev);
         ui.close();
@@ -1202,6 +1356,7 @@ mod tests {
             dnd_scope: Id::new("t"),
             has_diff_tool: true,
             row_pad: 6.0,
+            lore: None,
         }
     }
 

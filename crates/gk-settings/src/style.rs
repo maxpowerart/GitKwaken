@@ -127,7 +127,7 @@ variant! {
 }
 
 /// Names of the icons a style can replace (`[icons.files]`), as GitKwaken calls them.
-pub const ICON_NAMES: [&str; 42] = [
+pub const ICON_NAMES: [&str; 43] = [
     "commit",
     "pull",
     "push",
@@ -170,6 +170,7 @@ pub const ICON_NAMES: [&str; 42] = [
     "filter",
     "filter_off",
     "bisect",
+    "lock",
 ];
 
 /// Icon look.

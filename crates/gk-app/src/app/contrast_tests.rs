@@ -4,7 +4,7 @@
 
 use super::{Action, GkApp};
 use crate::contrast::{self, Violation};
-use crate::tab::View;
+use crate::tab::{Tab, View};
 use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -213,7 +213,7 @@ impl Run {
         let start = Instant::now();
         loop {
             self.idle(1);
-            let ready = self.app.tabs.first().is_some_and(|t| {
+            let ready = self.app.tabs.first().and_then(Tab::git).is_some_and(|t| {
                 let s = t.session.snapshot();
                 !s.history_loading && !s.status_loading && s.history.len() > 5
             });
@@ -230,7 +230,10 @@ impl Run {
     }
 
     fn view(&mut self, v: View) {
-        self.app.tabs[0].view = v;
+        let Tab::Git(tab) = &mut self.app.tabs[0] else {
+            panic!("not a git tab");
+        };
+        tab.view = v;
         self.idle(3);
     }
 }
@@ -312,6 +315,23 @@ fn every_view_is_readable_in_every_style_and_theme() {
                 .push(Action::Global(crate::dialogs::GlobalDialog::settings()));
             r.settle();
             r.sweep(body, 30.0, None);
+            // The same for a Lore working copy.
+            let lore = crate::lore::tests::sample_tab(&root.join("lore"));
+            r.app.global = None;
+            r.app.tabs = vec![Tab::Lore(Box::new(lore))];
+            use crate::lore::LoreView;
+            for v in [LoreView::FileStatus, LoreView::History, LoreView::Locks] {
+                r.label = format!("{style} {theme:?} Lore {v:?}");
+                for (area, step, x) in [(main, 27.0, 520.0), (sidebar, 13.0, 120.0)] {
+                    let Tab::Lore(tab) = &mut r.app.tabs[0] else {
+                        panic!("not a Lore tab");
+                    };
+                    tab.view = v;
+                    tab.dialog = None;
+                    r.idle(3);
+                    r.sweep(area, step, Some(x));
+                }
+            }
             all.extend(r.found);
         }
     }

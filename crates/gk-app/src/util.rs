@@ -81,14 +81,22 @@ pub fn status_color(p: &crate::theme::Palette, kind: gk_status::Kind) -> Color32
     }
 }
 
+/// Name of a repository by its path: the folder's. A Lore working copy that
+/// is also a git one is opened by its `.lore` folder.
+pub fn repo_name(p: &std::path::Path) -> String {
+    let name = |p: &std::path::Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
+    match (name(p), p.parent()) {
+        (Some(n), Some(dir)) if n == ".lore" => {
+            format!("{} (Lore)", name(dir).unwrap_or_default())
+        }
+        (Some(n), _) => n,
+        (None, _) => p.display().to_string(),
+    }
+}
+
 /// Tab captions: the repository folder name, plus, for names open more than once, the shortest
 /// tail of the parent path that tells them apart (`repo — work/a` / `repo — work/b`).
 pub fn tab_labels(paths: &[&std::path::Path]) -> Vec<String> {
-    let name = |p: &std::path::Path| {
-        p.file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| p.display().to_string())
-    };
     // Parent folders, innermost first.
     let parents = |p: &std::path::Path| -> Vec<String> {
         p.parent()
@@ -106,7 +114,7 @@ pub fn tab_labels(paths: &[&std::path::Path]) -> Vec<String> {
             })
             .unwrap_or_default()
     };
-    let names: Vec<String> = paths.iter().map(|p| name(p)).collect();
+    let names: Vec<String> = paths.iter().map(|p| repo_name(p)).collect();
     let mut labels = names.clone();
     for (i, n) in names.iter().enumerate() {
         let same: Vec<usize> = (0..paths.len())

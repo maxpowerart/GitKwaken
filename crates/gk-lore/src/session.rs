@@ -369,11 +369,17 @@ impl LoreSession {
         s
     }
 
-    /// A session without threads that shows `snap`, for UI tests.
-    pub fn fixed(repo: LoreRepo, snap: LoreSnapshot) -> Self {
+    /// A session without threads that shows `snap` and knows the details of
+    /// one revision, for UI tests.
+    pub fn fixed(repo: LoreRepo, snap: LoreSnapshot, details: RevisionDetails) -> Self {
         let lore = Lore::new(&repo.root, CommandLog::default());
         let (s, ..) = Self::build(repo, lore, None, || {});
         *s.inner.snap.write() = snap;
+        *s.inner.details.lock() = Slot {
+            key: Some(details.revision.hash.clone()),
+            value: Some(Load::Ready(Arc::new(details))),
+            ticket: 0,
+        };
         s
     }
 
@@ -434,9 +440,11 @@ impl LoreSession {
     }
 
     pub fn set_remote_interval(&self, every: Option<Duration>) {
-        let mut cur = self.inner.remote_every.lock();
-        // The new pause counts from the next check.
-        *cur = every;
+        let changed = std::mem::replace(&mut *self.inner.remote_every.lock(), every) != every;
+        if changed {
+            // Wake the thread, which waits with the old pause.
+            let _ = self.inner.remote_tx.send(());
+        }
     }
 
     pub fn refresh(&self, r: Refresh) {
@@ -683,20 +691,17 @@ fn local_loop(i: &Shared, rx: &Receiver<Refresh>) {
             }
             next_scan = Instant::now() + MIN_SCAN_PAUSE.max(started.elapsed() * 4);
         }
-        if r.history && i.snap.read().loaded {
+        // A file change moves no branch; an operation outside may have.
+        let q = i.query.lock().clone();
+        let head = i.snap.read().info.revision.clone();
+        let moved = shown.as_ref().is_some_and(|(_, h)| *h != head);
+        if (r.history || moved) && i.snap.read().loaded {
             // Best effort: the list stays as it is when this fails.
             if let Ok(b) = i.lore.branches(false) {
                 i.update(|s| s.branches = Arc::new(b));
             }
         }
-        // A file change moves no branch; an operation outside may have.
-        let q = i.query.lock().clone();
-        let head = i.snap.read().info.revision.clone();
-        if r.history
-            || shown
-                .as_ref()
-                .is_some_and(|(sq, sh)| *sq != q || *sh != head)
-        {
+        if r.history || moved || shown.as_ref().is_some_and(|(s, _)| *s != q) {
             load_history(i, &q);
             shown = Some((q, head));
         }

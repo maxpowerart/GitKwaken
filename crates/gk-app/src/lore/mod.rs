@@ -1,0 +1,511 @@
+//! A Lore repository tab. It looks and works like a git one ([`crate::tab`]),
+//! but is a separate, smaller set of views: Lore has no index content, no
+//! tags, stashes, remotes or rebase, and its history is one numbered line
+//! per branch. Shared widgets (file list, diff, table, toolbar buttons) are
+//! the same code as for git.
+
+mod commit;
+pub mod dialogs;
+mod files;
+mod history;
+mod locks;
+mod sidebar;
+mod statusbar;
+#[cfg(test)]
+pub(crate) mod tests;
+mod toolbar;
+
+use crate::app::{Action, Shared};
+use crate::dialogs::GlobalDialog;
+use crate::keymap::{Act, Keymap};
+use dialogs::LoreDialog;
+use gk_core::MessageKind;
+use gk_lore::{LoreRepo, LoreSession, LoreSnapshot, Refresh};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoreView {
+    FileStatus,
+    History,
+    Locks,
+}
+
+pub struct LoreTab {
+    pub session: LoreSession,
+    /// Folder of the working copy.
+    pub root: PathBuf,
+    /// Path that opens this tab again: `root`, or its `.lore` folder when
+    /// the folder is also a git working copy (which opens by itself).
+    pub path: PathBuf,
+    pub view: LoreView,
+    pub state: gk_settings::RepoState,
+    pub files: files::FilesState,
+    pub history: history::HistoryState,
+    locks: locks::LocksState,
+    pub dialog: Option<LoreDialog>,
+    /// The window had the keyboard focus last frame.
+    focused: bool,
+    /// The lore version warning was dismissed.
+    version_ok: bool,
+}
+
+/// What the menus, the command palette and the shortcuts can do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoreCmd {
+    View(LoreView),
+    Refresh,
+    Commit,
+    StageAll,
+    UnstageAll,
+    DiscardAll,
+    Sync,
+    Push,
+    NewBranch,
+    Merge(Option<String>),
+    AbortMerge,
+    Switch(String),
+    Login,
+    CopyHash,
+    Terminal,
+    Explorer,
+}
+
+/// A command as menus and the palette list it.
+pub struct Entry {
+    pub label: String,
+    pub act: Option<Act>,
+    pub cmd: LoreCmd,
+    pub enabled: bool,
+}
+
+pub fn remote_interval(minutes: u32) -> Option<Duration> {
+    (minutes > 0).then(|| Duration::from_secs(minutes as u64 * 60))
+}
+
+impl LoreTab {
+    pub fn open(
+        root: &Path,
+        ctx: &egui::Context,
+        log: gk_cli::CommandLog,
+        settings: &gk_settings::Settings,
+    ) -> anyhow::Result<Self> {
+        let repo = LoreRepo::open(root)?;
+        let every = remote_interval(settings.auto_fetch_minutes);
+        let c = ctx.clone();
+        let session = LoreSession::open(repo, log, every, move || c.request_repaint());
+        Ok(Self::with_session(session))
+    }
+
+    /// Path of the tab for the working copy in `root`.
+    pub fn path_of(root: &Path) -> PathBuf {
+        if root.join(".git").exists() {
+            root.join(".lore")
+        } else {
+            root.to_path_buf()
+        }
+    }
+
+    pub(crate) fn with_session(session: LoreSession) -> Self {
+        let root = session.repo().root.clone();
+        let path = Self::path_of(&root);
+        let state = gk_settings::RepoState::load(&path);
+        let mut tab = Self {
+            view: match state.last_view.as_str() {
+                "history" => LoreView::History,
+                "locks" => LoreView::Locks,
+                _ => LoreView::FileStatus,
+            },
+            session,
+            root,
+            path,
+            files: Default::default(),
+            history: Default::default(),
+            locks: Default::default(),
+            dialog: None,
+            focused: true,
+            version_ok: false,
+            state,
+        };
+        tab.files.commit.message = tab.state.commit_message_draft.clone();
+        // Screenshot and test aids, as for git tabs.
+        match std::env::var("GITKWAKEN_START_VIEW").as_deref() {
+            Ok("status") => tab.view = LoreView::FileStatus,
+            Ok("history") => tab.view = LoreView::History,
+            Ok("locks") => tab.view = LoreView::Locks,
+            _ => {}
+        }
+        if let Ok(p) = std::env::var("GITKWAKEN_SELECT")
+            && !p.is_empty()
+        {
+            tab.files.preselect(p);
+        }
+        tab
+    }
+
+    pub fn save_state(&mut self) {
+        self.state.commit_message_draft = self.files.commit.message.clone();
+        self.state.last_view = match self.view {
+            LoreView::FileStatus => "status",
+            LoreView::History => "history",
+            LoreView::Locks => "locks",
+        }
+        .into();
+        let _ = self.state.save(&self.path);
+    }
+
+    fn info(&self, text: impl Into<String>) {
+        self.session.push_message(MessageKind::Info, text);
+    }
+
+    /// Runs `cmd`, or opens the dialog that asks first.
+    pub fn exec(&mut self, ctx: &egui::Context, cmd: LoreCmd, shared: &mut Shared) {
+        let snap = self.session.snapshot();
+        match cmd {
+            LoreCmd::View(v) => self.view = v,
+            LoreCmd::Refresh => self.session.refresh(Refresh::ALL),
+            LoreCmd::Commit => {
+                self.view = LoreView::FileStatus;
+                self.files.commit.request_focus();
+            }
+            LoreCmd::StageAll => files::stage_all(self, &snap),
+            LoreCmd::UnstageAll => files::unstage_all(self, &snap),
+            LoreCmd::DiscardAll => {
+                let tracked: Vec<String> = snap
+                    .files
+                    .unstaged
+                    .iter()
+                    .filter(|f| f.kind() != gk_status::Kind::Untracked && !f.unresolved)
+                    .map(|f| f.path.clone())
+                    .collect();
+                if tracked.is_empty() {
+                    self.info("There are no unstaged changes to discard. Unstage files first.");
+                } else {
+                    self.dialog = Some(LoreDialog::discard(tracked, Vec::new()));
+                }
+            }
+            LoreCmd::Sync => {
+                if snap.info.working_revision_orphaned() {
+                    self.dialog = Some(LoreDialog::SyncOrphaned);
+                } else {
+                    dialogs::sync(&self.session);
+                }
+            }
+            LoreCmd::Push => dialogs::push(&self.session),
+            LoreCmd::NewBranch => self.dialog = Some(LoreDialog::new_branch()),
+            LoreCmd::Merge(from) => self.dialog = Some(LoreDialog::merge(from)),
+            LoreCmd::AbortMerge => self.dialog = Some(LoreDialog::AbortMerge),
+            LoreCmd::Switch(b) => dialogs::switch(&self.session, b),
+            LoreCmd::Login => dialogs::login(&self.session),
+            LoreCmd::CopyHash => match &self.history.selected {
+                Some(h) => ctx.copy_text(h.clone()),
+                None => self.info("Select a revision in History first."),
+            },
+            LoreCmd::Terminal => crate::views::toolbar::open_terminal(&self.root, shared),
+            LoreCmd::Explorer => {
+                let _ = open::that(&self.root);
+            }
+        }
+    }
+
+    fn shortcuts(&mut self, ctx: &egui::Context, shared: &mut Shared) {
+        let Some(km) = crate::keymap::active(ctx) else {
+            return;
+        };
+        let map = [
+            (Act::Refresh, LoreCmd::Refresh),
+            (Act::ViewStatus, LoreCmd::View(LoreView::FileStatus)),
+            (Act::ViewHistory, LoreCmd::View(LoreView::History)),
+            (Act::Commit, LoreCmd::Commit),
+            (Act::StageAll, LoreCmd::StageAll),
+            (Act::UnstageAll, LoreCmd::UnstageAll),
+            (Act::Fetch, LoreCmd::Refresh),
+            (Act::Pull, LoreCmd::Sync),
+            (Act::Push, LoreCmd::Push),
+            (Act::NewBranch, LoreCmd::NewBranch),
+        ];
+        for (act, cmd) in map {
+            if ctx.input_mut(|i| km.consume(i, act)) {
+                self.exec(ctx, cmd, shared);
+            }
+        }
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, shared: &mut Shared) {
+        if self.dialog.is_none() {
+            self.shortcuts(ui.ctx(), shared);
+        }
+        // Back from another program: commands run there (`lore commit`)
+        // only change Lore's own folder, which is not watched.
+        let focused = ui.input(|i| i.raw.focused);
+        if focused && !self.focused {
+            self.session.refresh(Refresh::FILES);
+        }
+        self.focused = focused;
+        self.session
+            .set_remote_interval(remote_interval(shared.settings.auto_fetch_minutes));
+
+        let snap = self.session.snapshot();
+        toolbar::show(ui, self, &snap, shared);
+        banner(ui, self, &snap, shared);
+        statusbar::show(ui, self, &snap, shared);
+        use crate::views::panel_size::{Axis, remember, restore};
+        let side_id = egui::Id::new(("sidebar", &self.path));
+        let limit = ui.available_width().min(480.0);
+        let want = self.state.layout.sidebar_width;
+        restore(ui.ctx(), side_id, Axis::Width, want, limit);
+        let side = egui::Panel::left(side_id)
+            .resizable(true)
+            .default_size(want.min(ui.available_width() * 0.2).max(160.0))
+            .size_range(140.0..=480.0)
+            .show(ui, |ui| sidebar::show(ui, self, &snap, shared));
+        remember(
+            side.response.rect,
+            Axis::Width,
+            limit,
+            &mut self.state.layout.sidebar_width,
+        );
+        egui::CentralPanel::default().show(ui, |ui| {
+            if let Some(e) = snap.status_error.as_ref().filter(|_| !snap.loaded) {
+                ui.add_space(12.0);
+                ui.colored_label(shared.palette.removed_fg, e);
+                if ui.button("Try again").clicked() {
+                    self.session.refresh(Refresh::ALL);
+                }
+                return;
+            }
+            match self.view {
+                LoreView::FileStatus => files::show(ui, self, &snap, shared),
+                LoreView::History => history::show(ui, self, &snap, shared),
+                LoreView::Locks => locks::show(ui, self, &snap, shared),
+            }
+        });
+        if let Some(mut d) = self.dialog.take()
+            && d.show(ui.ctx(), self, &snap)
+        {
+            self.dialog = Some(d);
+        }
+    }
+
+    /// Commands of the Repository menu; `None` is a separator.
+    pub fn repository_menu(&self, snap: &LoreSnapshot) -> Vec<Option<Entry>> {
+        let e = |label: &str, act: Option<Act>, cmd: LoreCmd, enabled: bool| {
+            Some(Entry {
+                label: label.to_string(),
+                act,
+                cmd,
+                enabled,
+            })
+        };
+        let merging = snap.info.merging();
+        vec![
+            e("Check the server", Some(Act::Fetch), LoreCmd::Refresh, true),
+            e("Sync", Some(Act::Pull), LoreCmd::Sync, !merging),
+            e("Push", Some(Act::Push), LoreCmd::Push, !merging),
+            None,
+            e(
+                "New branch…",
+                Some(Act::NewBranch),
+                LoreCmd::NewBranch,
+                !merging,
+            ),
+            e("Merge…", None, LoreCmd::Merge(None), !merging),
+            e("Abort merge…", None, LoreCmd::AbortMerge, merging),
+            None,
+            e("Log in to Lore server…", None, LoreCmd::Login, true),
+        ]
+    }
+
+    pub fn actions_menu(&self, snap: &LoreSnapshot) -> Vec<Option<Entry>> {
+        let e = |label: &str, act: Option<Act>, cmd: LoreCmd, enabled: bool| {
+            Some(Entry {
+                label: label.to_string(),
+                act,
+                cmd,
+                enabled,
+            })
+        };
+        vec![
+            e("Commit…", Some(Act::Commit), LoreCmd::Commit, true),
+            e(
+                "Stage all",
+                Some(Act::StageAll),
+                LoreCmd::StageAll,
+                !snap.files.unstaged.is_empty(),
+            ),
+            e(
+                "Unstage all",
+                Some(Act::UnstageAll),
+                LoreCmd::UnstageAll,
+                !snap.files.staged.is_empty(),
+            ),
+            e(
+                "Discard unstaged changes…",
+                None,
+                LoreCmd::DiscardAll,
+                !snap.files.unstaged.is_empty(),
+            ),
+            None,
+            e(
+                "Copy hash of the selected revision",
+                None,
+                LoreCmd::CopyHash,
+                self.history.selected.is_some(),
+            ),
+        ]
+    }
+
+    pub fn view_menu(&self) -> Vec<Entry> {
+        [
+            ("File Status", Some(Act::ViewStatus), LoreView::FileStatus),
+            ("History", Some(Act::ViewHistory), LoreView::History),
+            ("Locks", None, LoreView::Locks),
+        ]
+        .into_iter()
+        .map(|(label, act, v)| Entry {
+            label: format!("{}{label}", if self.view == v { "● " } else { "    " }),
+            act,
+            cmd: LoreCmd::View(v),
+            enabled: true,
+        })
+        .collect()
+    }
+
+    /// Everything of this tab for the command palette.
+    pub fn palette_entries(&self, snap: &LoreSnapshot) -> Vec<Entry> {
+        let mut v: Vec<Entry> = self
+            .view_menu()
+            .into_iter()
+            .map(|e| Entry {
+                label: format!("View: {}", e.label.trim_start_matches(['●', ' '])),
+                ..e
+            })
+            .collect();
+        v.extend(
+            self.repository_menu(snap)
+                .into_iter()
+                .chain(self.actions_menu(snap))
+                .flatten()
+                .filter(|e| e.enabled),
+        );
+        for (label, cmd) in [
+            ("Open terminal", LoreCmd::Terminal),
+            ("Show in Explorer", LoreCmd::Explorer),
+        ] {
+            v.push(Entry {
+                label: label.into(),
+                act: None,
+                cmd,
+                enabled: true,
+            });
+        }
+        for b in sidebar::all_branches(snap) {
+            if !b.current {
+                v.push(Entry {
+                    label: format!("Switch to {}", b.name),
+                    act: None,
+                    cmd: LoreCmd::Switch(b.name.clone()),
+                    enabled: true,
+                });
+                v.push(Entry {
+                    label: format!("Merge {} into {}…", b.name, snap.info.branch),
+                    act: None,
+                    cmd: LoreCmd::Merge(Some(b.name)),
+                    enabled: true,
+                });
+            }
+        }
+        v
+    }
+}
+
+/// Shows one menu entry; returns its command when clicked.
+pub fn menu_entry(ui: &mut egui::Ui, km: &Keymap, e: &Entry) -> Option<LoreCmd> {
+    let mut b = egui::Button::new(&e.label);
+    let sc = e.act.map(|a| km.text(a)).unwrap_or_default();
+    if !sc.is_empty() {
+        b = b.shortcut_text(egui::RichText::new(sc).weak());
+    }
+    ui.add_enabled(e.enabled, b).clicked().then(|| {
+        ui.close();
+        e.cmd.clone()
+    })
+}
+
+/// The state of the working copy that needs the user: a merge to finish, a
+/// login, an untested lore version.
+fn banner(ui: &mut egui::Ui, tab: &mut LoreTab, snap: &LoreSnapshot, shared: &mut Shared) {
+    let p = shared.palette;
+    let row = |ui: &mut egui::Ui, key: &str, text: &str, buttons: &mut dyn FnMut(&mut egui::Ui)| {
+        egui::Panel::top(egui::Id::new(("lore-banner", key, &tab.path)))
+            .frame(
+                egui::Frame::new()
+                    .fill(p.conflict.gamma_multiply(0.18))
+                    .inner_margin(egui::Margin::symmetric(8, 4)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    crate::icons::show(
+                        ui,
+                        crate::icons::Icon::Warning,
+                        1.0,
+                        crate::icons::Colors::mono(p.conflict),
+                    );
+                    ui.label(text);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        buttons(ui)
+                    });
+                });
+            });
+    };
+    let mut cmd = None;
+    if snap.info.merging() {
+        let text = match snap.files.unresolved() {
+            0 => "Merge in progress: all conflicts are resolved, commit to finish it.".to_string(),
+            1 => "Merge in progress: 1 file has conflicts. Resolve it, then commit.".to_string(),
+            n => format!("Merge in progress: {n} files have conflicts. Resolve them, then commit."),
+        };
+        row(ui, "merge", &text, &mut |ui| {
+            if ui.button("Abort merge…").clicked() {
+                cmd = Some(LoreCmd::AbortMerge);
+            }
+        });
+    }
+    if snap.remote.login_needed {
+        row(
+            ui,
+            "login",
+            "The Lore server wants you to log in.",
+            &mut |ui| {
+                if ui.button("Log in…").clicked() {
+                    cmd = Some(LoreCmd::Login);
+                }
+            },
+        );
+    }
+    if let Some(w) = snap.version_warning.as_ref().filter(|_| !tab.version_ok) {
+        let mut hide = false;
+        row(ui, "version", w, &mut |ui| {
+            hide = ui.small_button("Dismiss").clicked();
+        });
+        tab.version_ok = hide;
+    }
+    if let Some(c) = cmd {
+        tab.exec(&ui.ctx().clone(), c, shared);
+    }
+}
+
+/// Settings button of the toolbar.
+fn open_settings(shared: &mut Shared) {
+    shared
+        .actions
+        .push(Action::Global(GlobalDialog::settings()));
+}
+
+/// "3 files" / the single name.
+fn what(paths: &[String]) -> String {
+    match paths {
+        [one] => one.clone(),
+        _ => format!("{} files", paths.len()),
+    }
+}

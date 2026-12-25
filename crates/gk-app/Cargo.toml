@@ -20,6 +20,7 @@ nucleo-matcher = "0.3"
 gk-cli = { path = "../gk-cli" }
 gk-core = { path = "../gk-core" }
 gk-diff = { path = "../gk-diff" }
+gk-lore = { path = "../gk-lore" }
 gk-graph = { path = "../gk-graph" }
 gk-status = { path = "../gk-status" }
 gk-settings = { path = "../gk-settings" }

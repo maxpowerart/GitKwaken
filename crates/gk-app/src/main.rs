@@ -9,6 +9,7 @@ mod contrast;
 mod dialogs;
 mod icons;
 mod keymap;
+mod lore;
 #[cfg(windows)]
 mod shell_integration;
 mod startup;

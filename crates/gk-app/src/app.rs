@@ -1,7 +1,8 @@
 //! Top-level application: tabs, global dialogs, askpass prompts, settings.
 
 use crate::keymap::{self, Act, Keymap};
-use crate::tab::RepoTab;
+use crate::lore::LoreTab;
+use crate::tab::{RepoTab, Tab};
 use crate::theme::{self, Palette};
 use crate::{dialogs, views};
 use gk_cli::CommandLog;
@@ -37,7 +38,7 @@ pub struct Shared<'a> {
 pub struct GkApp {
     pub settings: Settings,
     autosave: Autosave<Settings>,
-    pub tabs: Vec<RepoTab>,
+    pub tabs: Vec<Tab>,
     pub active: usize,
     pub log: CommandLog,
     pub askpass: Option<Arc<gk_askpass::Server>>,
@@ -174,19 +175,30 @@ impl GkApp {
     }
 
     pub fn open_repo(&mut self, ctx: &egui::Context, path: PathBuf) {
-        if let Some(i) = self.tabs.iter().position(|t| same_path(&t.path, &path)) {
+        let lore = gk_lore::wants_lore(&path);
+        let path = match &lore {
+            Some(root) => LoreTab::path_of(root),
+            None => path,
+        };
+        if let Some(i) = self.tabs.iter().position(|t| same_path(t.path(), &path)) {
             self.active = i;
             return;
         }
-        match RepoTab::open(
-            &path,
-            ctx,
-            self.log.clone(),
-            self.askpass_env(),
-            &self.settings,
-        ) {
+        let tab = match &lore {
+            Some(root) => LoreTab::open(root, ctx, self.log.clone(), &self.settings)
+                .map(|t| Tab::Lore(Box::new(t))),
+            None => RepoTab::open(
+                &path,
+                ctx,
+                self.log.clone(),
+                self.askpass_env(),
+                &self.settings,
+            )
+            .map(|t| Tab::Git(Box::new(t))),
+        };
+        match tab {
             Ok(tab) => {
-                self.settings.add_recent(tab.path.clone());
+                self.settings.add_recent(tab.path().to_path_buf());
                 self.tabs.push(tab);
                 self.active = self.tabs.len() - 1;
             }
@@ -219,7 +231,8 @@ impl GkApp {
                 }
                 Action::SelectTab(i) => self.active = i.min(self.tabs.len().saturating_sub(1)),
                 Action::Global(mut d) => {
-                    d.set_repo(self.tabs.get(self.active).map(|t| t.path.clone()));
+                    let git = self.tabs.get(self.active).and_then(Tab::git);
+                    d.set_repo(git.map(|t| t.path.clone()));
                     self.global = Some(d);
                 }
                 Action::StartClone(job) => self.clones.push(*job),
@@ -243,7 +256,7 @@ impl GkApp {
                     );
                     theme::apply_density(ctx, theme::Density::of(self.settings.compact));
                     // Status options apply to open tabs right away.
-                    for t in &self.tabs {
+                    for t in self.tabs.iter().filter_map(Tab::git) {
                         let mut o = t.session.options();
                         o.status.engine = match self.settings.status_engine {
                             gk_settings::StatusEngine::Gix => gk_status::Engine::Gix,
@@ -262,7 +275,7 @@ impl GkApp {
     }
 
     fn persist(&mut self) {
-        self.settings.open_tabs = self.tabs.iter().map(|t| t.path.clone()).collect();
+        self.settings.open_tabs = self.tabs.iter().map(|t| t.path().to_path_buf()).collect();
         self.settings.active_tab = self.active;
         let s = &self.settings;
         self.autosave.maybe_save(s, |s| s.save());
@@ -289,7 +302,7 @@ impl GkApp {
             show_log: &mut self.show_log,
         };
         let out = views::menubar::show(ui, mc, &mut shared);
-        if out.toggle_palette && !self.tabs.get(i).is_some_and(|t| t.dialog.is_some()) {
+        if out.toggle_palette && !self.tabs.get(i).is_some_and(Tab::has_dialog) {
             self.command_palette.toggle();
         }
         if let Some(a) = out.update {
@@ -313,7 +326,7 @@ impl GkApp {
             let k = crate::theme::text_scale(ui.style());
             let tab_h = TAB_H * k;
             let font = egui::TextStyle::Body.resolve(ui.style());
-            let paths: Vec<&std::path::Path> = self.tabs.iter().map(|t| t.path.as_path()).collect();
+            let paths: Vec<&std::path::Path> = self.tabs.iter().map(Tab::path).collect();
             let labels = crate::util::tab_labels(&paths);
             for (i, t) in self.tabs.iter().enumerate() {
                 let selected = i == self.active;
@@ -382,14 +395,14 @@ impl GkApp {
                 } else if r.clicked() {
                     self.actions.push(Action::SelectTab(i));
                 }
-                let r = r.on_hover_text(t.path.display().to_string());
+                let r = r.on_hover_text(t.root().display().to_string());
                 r.context_menu(|ui| {
                     if ui.button("Close").clicked() {
                         self.actions.push(Action::CloseTab(i));
                         ui.close();
                     }
                     if ui.button("Open in Explorer").clicked() {
-                        let _ = open::that(&t.path);
+                        let _ = open::that(t.root());
                         ui.close();
                     }
                 });
@@ -434,7 +447,7 @@ impl GkApp {
             plus.on_hover_text("New tab: open, clone or create a repository");
             if !self.tabs.is_empty() {
                 // Bookmarks and recent repositories while tabs are open.
-                let current = self.tabs.get(self.active).map(|t| t.path.clone());
+                let current = self.tabs.get(self.active).map(|t| t.path().to_path_buf());
                 let mut shared = Shared {
                     settings: &mut self.settings,
                     palette: self.palette,
@@ -535,10 +548,7 @@ impl GkApp {
             .map(|a| km.consume(i, a))
         });
         // Never open over a dialog: its unsaved input would be lost.
-        let dialog_open = self
-            .tabs
-            .get(self.active)
-            .is_some_and(|t| t.dialog.is_some());
+        let dialog_open = self.tabs.get(self.active).is_some_and(Tab::has_dialog);
         if palette && !dialog_open {
             self.command_palette.toggle();
         }
@@ -767,9 +777,11 @@ impl gk_dx11::App for GkApp {
             self.tabs[i].show(ui, &mut shared);
             if crate::startup::active() {
                 crate::startup::mark("first_frame", false);
-                let tab = &self.tabs[i];
-                let snap = tab.session.snapshot();
-                if tab.view == crate::tab::View::History && !snap.history.is_empty() {
+                if let Tab::Git(tab) = &self.tabs[i]
+                    && tab.view == crate::tab::View::History
+                    && let snap = tab.session.snapshot()
+                    && !snap.history.is_empty()
+                {
                     let label = if snap.from_cache {
                         "history_rows_from_cache"
                     } else {
@@ -828,7 +840,7 @@ impl gk_dx11::App for GkApp {
         self.settings.window.position = geometry.position;
         self.settings.window.size = geometry.size;
         self.settings.window.maximized = geometry.maximized;
-        self.settings.open_tabs = self.tabs.iter().map(|t| t.path.clone()).collect();
+        self.settings.open_tabs = self.tabs.iter().map(|t| t.path().to_path_buf()).collect();
         self.settings.active_tab = self.active;
         let _ = self.settings.save();
     }

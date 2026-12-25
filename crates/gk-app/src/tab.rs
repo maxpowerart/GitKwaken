@@ -2,6 +2,7 @@
 
 use crate::app::Shared;
 use crate::dialogs::Dialog;
+use crate::lore::LoreTab;
 use crate::views;
 use gk_core::{Repo, Session, SessionOptions};
 use std::path::{Path, PathBuf};
@@ -19,6 +20,58 @@ pub enum View {
     Reflog,
     /// Changes of one stash; state in [`RepoTab::stash_view`].
     Stash,
+}
+
+/// A tab: a git repository or a Lore working copy.
+pub enum Tab {
+    Git(Box<RepoTab>),
+    Lore(Box<LoreTab>),
+}
+
+impl Tab {
+    /// Path that opens the tab again.
+    pub fn path(&self) -> &Path {
+        match self {
+            Tab::Git(t) => &t.path,
+            Tab::Lore(t) => &t.path,
+        }
+    }
+
+    /// Folder with the user's files.
+    pub fn root(&self) -> &Path {
+        match self {
+            Tab::Git(t) => &t.path,
+            Tab::Lore(t) => &t.root,
+        }
+    }
+
+    pub fn git(&self) -> Option<&RepoTab> {
+        match self {
+            Tab::Git(t) => Some(t),
+            Tab::Lore(_) => None,
+        }
+    }
+
+    pub fn has_dialog(&self) -> bool {
+        match self {
+            Tab::Git(t) => t.dialog.is_some(),
+            Tab::Lore(t) => t.dialog.is_some(),
+        }
+    }
+
+    pub fn save_state(&mut self) {
+        match self {
+            Tab::Git(t) => t.save_state(),
+            Tab::Lore(t) => t.save_state(),
+        }
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, shared: &mut Shared) {
+        match self {
+            Tab::Git(t) => t.show(ui, shared),
+            Tab::Lore(t) => t.show(ui, shared),
+        }
+    }
 }
 
 pub struct RepoTab {

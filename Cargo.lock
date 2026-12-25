@@ -2496,6 +2496,7 @@ dependencies = [
  "gk-diff",
  "gk-dx11",
  "gk-graph",
+ "gk-lore",
  "gk-settings",
  "gk-status",
  "gk-update",

@@ -15,8 +15,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 pub const MAX_DEPTH: usize = 6;
 
 /// Folder names never searched: dependencies, build output, system folders.
-const SKIP: [&str; 7] = [
+const SKIP: [&str; 8] = [
     ".git",
+    ".lore",
     "node_modules",
     "target",
     "$RECYCLE.BIN",
@@ -25,9 +26,10 @@ const SKIP: [&str; 7] = [
     ".rustup",
 ];
 
-/// A working copy: has a `.git` folder (or file, for worktrees/submodules).
+/// A working copy: has a `.git` folder (or file, for worktrees/submodules), or
+/// a `.lore` folder.
 pub fn is_repo(dir: &Path) -> bool {
-    dir.join(".git").exists()
+    dir.join(".git").exists() || dir.join(".lore").join("config.toml").is_file()
 }
 
 /// Walks `root` breadth-first and calls `found` for every repository (whose
@@ -149,9 +151,7 @@ impl ScanRepos {
 }
 
 fn name_of(p: &Path) -> String {
-    p.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| p.display().to_string())
+    crate::util::repo_name(p)
 }
 
 impl AppDialog for ScanRepos {

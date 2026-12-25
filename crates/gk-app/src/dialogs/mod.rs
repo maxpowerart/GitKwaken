@@ -3,7 +3,7 @@
 
 mod bisect;
 mod branch;
-mod common;
+pub(crate) mod common;
 mod config_edit;
 mod diagnostics;
 mod discarded;

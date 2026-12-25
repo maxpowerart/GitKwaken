@@ -11,7 +11,7 @@ use egui::{Color32, Rect, Sense, Ui, pos2, vec2};
 use gk_core::{RepoState, Snapshot};
 
 /// Below this toolbar width the buttons drop their labels (icon + tooltip).
-const COMPACT_BELOW: f32 = 900.0;
+pub(crate) const COMPACT_BELOW: f32 = 900.0;
 /// Size of a labelled toolbar button.
 const BUTTON: egui::Vec2 = vec2(56.0, 48.0);
 /// Size of an icon-only (compact) toolbar button.
@@ -21,17 +21,17 @@ const ICON_SIZE_COMPACT: f32 = 18.0;
 
 const BISECT_FILL: Color32 = Color32::from_rgb(0xE0, 0x9A, 0x2A);
 
-struct Tool<'a> {
+pub(crate) struct Tool<'a> {
     icon: Icon,
     label: &'a str,
     hint: &'a str,
     /// Small count badge on the icon (Commit: pending changes).
-    badge: usize,
+    pub badge: usize,
     fill: Option<Color32>,
 }
 
 impl<'a> Tool<'a> {
-    fn new(icon: Icon, label: &'a str, hint: &'a str) -> Self {
+    pub fn new(icon: Icon, label: &'a str, hint: &'a str) -> Self {
         Self {
             icon,
             label,
@@ -114,7 +114,7 @@ fn paint_tool(ui: &mut Ui, compact: bool, t: &Tool, sense: Sense) -> egui::Respo
     resp.on_hover_text(hint)
 }
 
-fn tool(ui: &mut Ui, compact: bool, t: Tool) -> bool {
+pub(crate) fn tool(ui: &mut Ui, compact: bool, t: Tool) -> bool {
     paint_tool(ui, compact, &t, Sense::click()).clicked()
 }
 
@@ -129,7 +129,7 @@ fn tool_menu<R>(
     egui::Popup::menu(&resp).show(content).and_then(|r| r.inner)
 }
 
-fn group_gap(ui: &mut Ui) {
+pub(crate) fn group_gap(ui: &mut Ui) {
     ui.add_space(4.0);
     ui.separator();
     ui.add_space(4.0);
