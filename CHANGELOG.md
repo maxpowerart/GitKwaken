@@ -4,6 +4,14 @@ Each release's section is shown in GitKwaken's "update available" dialog and on 
 release page (the release workflow copies the `## <version>` section). Keep entries short and
 user-facing.
 
+## Unreleased
+
+- Lore repositories ([Epic Games' version control](https://github.com/EpicGames/lore)): open a
+  Lore working copy like a git one. File Status with stage, commit and discard, sync, push,
+  history with revision numbers, diffs, branches and merges, clone from `lore://` and
+  `lores://` addresses. The Locks view and the file lists show who has locked a file, and the
+  file menu locks and unlocks. Needs the `lore` command line tool, 0.16 or newer.
+
 ## 1.0.5
 
 - Readable everywhere: text on selected and hovered rows, ref labels, badges, menus,

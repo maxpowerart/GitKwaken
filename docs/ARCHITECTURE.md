@@ -10,6 +10,7 @@ details, searches) through non-blocking loaders that answer `Loading` until the 
 gk-app ──► gk-core ──► gk-status ──► gk-cli
   │           │  └────► gk-graph
   │           └───────► gk-diff
+  ├──► gk-lore ──► gk-core / gk-status / gk-diff / gk-cli
   ├──► gk-dx11      (window + D3D11 renderer; eframe fallback off Windows)
   ├──► gk-settings  (TOML settings + per-repo UI state)
   ├──► gk-askpass   (credential prompts from git/ssh into the GUI)
@@ -24,6 +25,7 @@ gk-bench ──► gk-core / gk-status / gk-graph   (measurements on real repos)
 | `gk-graph` | Topological, date-ordered sort and lane assignment on dense `u32` commit indices (git.git: 1.7 MB). |
 | `gk-diff` | Display diffs, word-level highlighting, partial patches, in-process line staging. |
 | `gk-core` | `Repo` (refs, history, ops, advanced features) and `Session` (threads + snapshots). |
+| `gk-lore` | Lore repositories: `Lore` (one `lore --json` process per call), `LoreSession` (threads + snapshots). |
 | `gk-dx11` | Event-driven winit loop, Direct3D 11 flip-model swap chain, WARP fallback, device-lost recovery. |
 | `gk-update` | Update manifest check, SHA-256-verified download, exe self-replace. |
 | `gk-app` | `gitkwaken.exe`: tabs, views, dialogs. Also the askpass helper when launched by git. |
@@ -167,6 +169,26 @@ App-wide (not per session):
    `status_gen` / `generation`, and calls repaint.
 4. The next UI frame sees the new snapshot; the diff for the selected file has a new cache key
    (`status_gen`), so it is recomputed on the rayon pool and shown as soon as it lands.
+
+## Lore repositories
+
+Lore is another version control system, not another git backend: a tab is either
+`Tab::Git(RepoTab)` or `Tab::Lore(LoreTab)` (`crates/gk-app/src/tab.rs`), and nothing in the git
+path asks which one it is. The Lore views (`crates/gk-app/src/lore/`) reuse the widgets: file
+lists, diff view, table, toolbar buttons, dialogs. `gk_lore::wants_lore` decides when a folder is
+opened; `.git` wins.
+
+- `gk_lore::Lore` runs the command line tool with `--json --non-interactive` and reads one event
+  per line. The exit code decides about success; unknown events and fields are ignored, missing
+  ones read as empty. Paths go through a targets file, so their number does not matter.
+- `gk_lore::LoreSession` has one thread for local state (`--offline`), one for the server (status,
+  branches, locks: on open, after operations, on request and every "auto fetch" interval) and one
+  for write operations. A server that is down therefore never delays the status. Diffs and
+  revision details load lazily, as in `Session`.
+- Tests: recorded output in `crates/gk-lore/tests/fixtures`, `crates/gk-lore/tests/server.rs` and
+  `scripts/run-e2e-lore.sh` against a real server on 127.0.0.1. `scripts/fetch-lore.sh` downloads
+  the tools into `target/lore-bin`; without them these tests are skipped, and
+  `GITKWAKEN_REQUIRE_LORE=1` (CI) makes that a failure.
 
 ## Rendering
 

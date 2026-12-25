@@ -49,6 +49,8 @@ SourceTree parity, roughly grouped the way SourceTree does it:
 - **Advanced**: submodules, worktrees, git-flow, LFS, bisect, sparse checkout, clean, repository
   optimization, archive export, built-in git console with a log of every executed command,
   command palette.
+- **Lore repositories**: open, clone and work with [Lore](https://github.com/EpicGames/lore)
+  working copies next to git ones, see [below](#lore-repositories).
 - **Layout**: SourceTree's window: menu bar (File, Edit, View, Repository, Actions, Tools, Help)
   that is also the title bar on Windows, repository tabs, large-icon toolbar, sidebar with
   WORKSPACE (File Status, History, Search), PINNED branches, then branches, tags, remotes,
@@ -268,6 +270,29 @@ raster logo `assets/logo.png` with
 into a rounded square (8/256 margin, 52/240 corner radius) and everything around it becomes
 transparent.
 
+## Lore repositories
+
+A folder with a `.lore` folder opens as a Lore working copy. GitKwaken runs the `lore` command
+line tool for it: install version 0.16 or newer from its
+[releases](https://github.com/EpicGames/lore/releases) and put it on `PATH`, or set
+`GITKWAKEN_LORE` to its full path. Lore is young and changes its output; a version newer than
+the tested one works with a note.
+
+- **What works**: File Status (stage, unstage, discard, commit, merge conflicts with mine /
+  theirs / mark resolved), sync, push, history of any branch with revision numbers, details and
+  text diffs, create / switch / merge branches, clone, browser login, locks. History imported
+  from git shows its original dates (metadata `git-date`).
+- **Locks only inform.** Lore lets everybody commit and push a locked file. GitKwaken shows who
+  holds a lock, and asks before you commit a file somebody else has locked. A server without
+  login cannot tell who that is.
+- **Staging** is per file: Lore commits a staged file as it is on disk at that moment.
+- **Without the server**, status, staging and commits still work; contents of old revisions may
+  have to be downloaded.
+- **Not there (yet)**: amend, staging of hunks, file history and blame, the merge editor, image
+  previews, archiving branches, links and layers, creating a repository.
+- A folder that is both a git and a Lore working copy opens as git; File › "Open the Lore working
+  copy of this folder" opens the other side.
+
 ## Keyboard shortcuts
 
 | Shortcut | Action |
@@ -290,6 +315,7 @@ A Cargo workspace; the GUI crate is thin and everything git-related is testable 
 | `gk-graph` | Commit-graph layout: date-ordered topological sort and lane assignment on dense `u32` indices. |
 | `gk-diff` | Display diffs, intra-line highlighting, partial patches and line-level stage / unstage / discard. |
 | `gk-core` | Repository model and orchestration: refs, history, diffs, operations, and the background `Session` the UI talks to. |
+| `gk-lore` | Lore repositories: runs the `lore` command line tool, reads its JSON events, and has a background session of its own. |
 | `gk-settings` | Persistent app settings and per-repository UI state (TOML in `%APPDATA%\GitKwaken`). |
 | `gk-askpass` | Credential / passphrase / host-key prompts from git and ssh routed to the GUI over loopback. |
 | `gk-dx11` | Runs an egui app in a native window rendered with Direct3D 11 (eframe fallback elsewhere). |
