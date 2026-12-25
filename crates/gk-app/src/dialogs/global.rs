@@ -98,6 +98,7 @@ impl LoreClone {
             self.clone(),
         );
         let task = Task::spawn(ctx, move || {
+            let mut progress = gk_lore::event::Progress::default();
             lore.clone_repo(
                 &me.url,
                 &me.dest,
@@ -105,7 +106,7 @@ impl LoreClone {
                 me.identity.as_deref(),
                 &c2,
                 &mut |e| {
-                    if let Some(t) = gk_lore::event::progress_text(e) {
+                    if let Some(t) = progress.text(e, std::time::Instant::now()) {
                         // Only the latest progress line is of interest.
                         *l2.lock() = vec![t];
                         ctx2.request_repaint();

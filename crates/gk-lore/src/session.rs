@@ -948,9 +948,10 @@ fn op_loop(i: &Shared, rx: &Receiver<OpJob>) {
         if let Some(w) = &*i.watcher.lock() {
             w.pause();
         }
+        let mut progress = event::Progress::default();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             run(&i.lore, &cancel, &mut |e: &Event| {
-                if let Some(t) = event::progress_text(e) {
+                if let Some(t) = progress.text(e, Instant::now()) {
                     i.update(|s| {
                         if let Some(op) = &mut s.op {
                             op.last_line = t;

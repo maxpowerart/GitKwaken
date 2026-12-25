@@ -302,11 +302,53 @@ fn a_missing_login_is_recognized() {
     assert!(t.flag("remoteUnauthenticated"));
     assert_eq!(ev.last().unwrap().int("status"), 0);
     let ev = load("login");
-    let texts: Vec<String> = ev.iter().filter_map(crate::event::progress_text).collect();
+    let texts = progress(&ev);
     assert_eq!(texts.len(), 1);
     assert!(
         texts[0].ends_with("/device with code WDJB-MJHT"),
         "{texts:?}"
     );
     assert!(ev.iter().any(|e| e.is("authUserInfo")));
+}
+
+/// The lines the status bar shows for events that come every half second.
+fn progress(events: &[Event]) -> Vec<String> {
+    let mut p = crate::event::Progress::default();
+    let start = std::time::Instant::now();
+    let step = std::time::Duration::from_millis(500);
+    (0..)
+        .zip(events)
+        .filter_map(|(i, e)| p.text(e, start + step * i))
+        .collect()
+}
+
+/// Lore starts to write files while it still counts them (it counts at most
+/// 150,000 files ahead), so the first totals of a large clone are too small.
+#[test]
+fn a_growing_total_of_a_clone_is_not_shown() {
+    let ev = load("clone-large");
+    let counts: Vec<&serde_json::Value> = ev
+        .iter()
+        .filter(|e| e.is("repositoryCloneProgress"))
+        .map(|e| &e.data["count"])
+        .collect();
+    let early = counts.iter().rfind(|c| c["discoveryComplete"] == false);
+    let early = early.unwrap()["fileCount"].as_i64().unwrap();
+    assert!(early > 0 && early < 182_400, "recorded while counting");
+
+    let lines: Vec<String> = progress(&ev)
+        .into_iter()
+        .filter(|l| l.starts_with("Cloned"))
+        .collect();
+    let (counting, known): (Vec<_>, Vec<_>) = lines.iter().partition(|l| l.contains("so far"));
+    assert!(counting.len() > 5 && known.len() > 5, "{lines:#?}");
+    for l in &counting {
+        assert!(!l.contains(" of ") && !l.contains("left"), "{l}");
+    }
+    for l in &known {
+        assert!(l.contains(" of 182400 files, "), "{l}");
+        assert!(l.contains(" of 138.8 MiB"), "{l}");
+    }
+    assert!(counting.last().unwrap().contains("/s"), "{counting:?}");
+    assert!(known[0].ends_with(" left"), "{}", known[0]);
 }

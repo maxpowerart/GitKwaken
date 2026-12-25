@@ -13,6 +13,7 @@ user-facing.
   file menu locks and unlocks. GitKwaken downloads the `lore` command line tool itself when you
   agree (checked, into its own folder), and leads through the login in the browser when a server
   wants one.
+  A clone shows its speed, and totals and the time left once Lore has counted all files.
 
 ## 1.0.5
 

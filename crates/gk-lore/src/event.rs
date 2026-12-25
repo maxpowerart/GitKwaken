@@ -1,6 +1,9 @@
 //! The `--json` output of the lore CLI: one `{"tagName": …, "data": {…}}`
 //! object per line.
 
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
 use serde_json::Value;
 
 /// Exit / error codes of lore 0.16 that the client treats specially.
@@ -80,48 +83,142 @@ pub fn parse_events(out: &str) -> Vec<Event> {
     out.lines().filter_map(Event::parse).collect()
 }
 
-/// A short human line for the status bar while a command runs, for the
-/// events worth showing.
-pub fn progress_text(e: &Event) -> Option<String> {
-    let files = |done: i64, total: i64, verb: &str| {
-        (total > 0).then(|| format!("{verb} {done} of {total} files"))
-    };
-    match e.tag.as_str() {
-        "log" if e.str("level") == "info" => {
-            Some(e.str("message").lines().next()?.trim().to_string())
+/// Turns the events of one running command into the line of the status bar.
+#[derive(Default)]
+pub struct Progress {
+    speed: Speed,
+}
+
+impl Progress {
+    /// A short human line for the events worth showing.
+    ///
+    /// Lore counts files and bytes while it already works on them, and the
+    /// totals grow until `discoveryComplete` is set. Until then only what is
+    /// done is shown, and no remaining time.
+    pub fn text(&mut self, e: &Event, now: Instant) -> Option<String> {
+        match e.tag.as_str() {
+            "log" if e.str("level") == "info" => {
+                Some(e.str("message").lines().next()?.trim().to_string())
+            }
+            "revisionCommitProgress" => {
+                let c = e.data.get("count")?;
+                let total = Total::of(c, "fileTotal");
+                files("Committed", int_of(c, "fileCount"), total)
+            }
+            "repositoryCloneProgress" => {
+                let c = e.data.get("count")?;
+                let total = Total::of(c, "fileCount");
+                let line = files("Cloned", int_of(c, "fileComplete"), total)?;
+                let done = int_of(c, "bytesTransferred");
+                Some(line + &self.bytes(done, Total::of(c, "bytesTotal"), now))
+            }
+            "revisionSyncProgress" => {
+                let mut total = Total::of(&e.data, "fileUpdateTotal");
+                total.count += e.int("fileDeleteTotal");
+                let done = e.int("fileUpdate") + e.int("fileDelete");
+                let line = files("Updated", done, total)?;
+                let total = Total::of(&e.data, "bytesUpdateTotal");
+                if total.count <= 0 {
+                    return Some(line);
+                }
+                Some(line + &self.bytes(e.int("bytesUpdate"), total, now))
+            }
+            "fileStageProgress" => {
+                let n = int_of(e.data.get("count")?, "totalCount");
+                (n > 0).then(|| format!("Staged {n} items"))
+            }
+            // A push knows its totals before the first event.
+            "branchPushFragmentProgress" => {
+                let count = e.int("count");
+                let total = Total {
+                    count: e.int("bytesTotal"),
+                    last: true,
+                };
+                (count > 0).then(|| {
+                    format!("Pushed {} of {count} fragments", e.int("complete"))
+                        + &self.bytes(e.int("bytesTransferred"), total, now)
+                })
+            }
+            "authUrl" => Some(login_text(e)),
+            _ => None,
         }
-        "revisionCommitProgress" => {
-            let c = e.data.get("count")?;
-            files(int_of(c, "fileCount"), int_of(c, "fileTotal"), "Committed")
+    }
+
+    /// `, 1.0 GiB of 4.0 GiB, 50.0 MiB/s, 1 min left`, as far as it is known.
+    fn bytes(&mut self, done: i64, total: Total, now: Instant) -> String {
+        let speed = self.speed.at(done, now);
+        let mut s = format!(", {}", size(done));
+        if total.last {
+            s += &format!(" of {}", size(total.count));
         }
-        "repositoryCloneProgress" => {
-            let c = e.data.get("count")?;
-            let line = files(int_of(c, "fileComplete"), int_of(c, "fileCount"), "Cloned")?;
-            Some(format!(
-                "{line}, {} of {}",
-                megabytes(int_of(c, "bytesTransferred")),
-                megabytes(int_of(c, "bytesTotal"))
-            ))
+        if let Some(v) = speed {
+            s += &format!(", {}/s", size(v as i64));
+            if total.last && total.count > done {
+                s += &format!(", {} left", duration((total.count - done) as f64 / v));
+            }
         }
-        "revisionSyncProgress" => files(
-            e.int("fileUpdate") + e.int("fileDelete"),
-            e.int("fileUpdateTotal") + e.int("fileDeleteTotal"),
-            "Updated",
-        ),
-        "fileStageProgress" => {
-            let n = int_of(e.data.get("count")?, "totalCount");
-            (n > 0).then(|| format!("Staged {n} items"))
+        s
+    }
+}
+
+/// A total of a progress event; not the `last` word while Lore still counts.
+#[derive(Clone, Copy)]
+struct Total {
+    count: i64,
+    last: bool,
+}
+
+impl Total {
+    fn of(counts: &Value, key: &str) -> Total {
+        Total {
+            count: int_of(counts, key),
+            last: flag_of(counts, "discoveryComplete"),
         }
-        "branchPushFragmentProgress" => (e.int("count") > 0).then(|| {
-            format!(
-                "Pushed {} of {} fragments, {}",
-                e.int("complete"),
-                e.int("count"),
-                megabytes(e.int("bytesTransferred"))
-            )
-        }),
-        "authUrl" => Some(login_text(e)),
-        _ => None,
+    }
+}
+
+fn files(verb: &str, done: i64, total: Total) -> Option<String> {
+    match total {
+        Total { count: ..=0, .. } => None,
+        Total { count, last: true } => Some(format!("{verb} {done} of {count} files")),
+        _ => Some(format!("{verb} {done} files so far")),
+    }
+}
+
+/// Bytes per second over the last seconds.
+#[derive(Default)]
+struct Speed {
+    seen: VecDeque<(Instant, i64)>,
+}
+
+impl Speed {
+    const STEP: Duration = Duration::from_millis(500);
+    const FIRST: Duration = Duration::from_secs(2);
+    const WINDOW: Duration = Duration::from_secs(15);
+
+    /// Notes the bytes done `now`; `None` while there is nothing to tell.
+    fn at(&mut self, done: i64, now: Instant) -> Option<f64> {
+        // Another command, or another part of it, counts from the start.
+        if self.seen.back().is_some_and(|&(_, b)| b > done) {
+            self.seen.clear();
+        }
+        if self
+            .seen
+            .back()
+            .is_none_or(|&(t, _)| now.saturating_duration_since(t) >= Self::STEP)
+        {
+            self.seen.push_back((now, done));
+        }
+        while self
+            .seen
+            .get(1)
+            .is_some_and(|&(t, _)| now.saturating_duration_since(t) >= Self::WINDOW)
+        {
+            self.seen.pop_front();
+        }
+        let &(t, b) = self.seen.front()?;
+        let time = now.saturating_duration_since(t);
+        (time >= Self::FIRST && done > b).then(|| (done - b) as f64 / time.as_secs_f64())
     }
 }
 
@@ -135,8 +232,28 @@ pub fn login_text(e: &Event) -> String {
     }
 }
 
-fn megabytes(n: i64) -> String {
-    format!("{:.1} MB", n.max(0) as f64 / (1024.0 * 1024.0))
+/// Powers of 1024, named like Lore names them.
+fn size(n: i64) -> String {
+    let n = n.max(0) as f64;
+    match n {
+        ..1024.0 => format!("{n} bytes"),
+        ..1048576.0 => format!("{:.1} KiB", n / 1024.0),
+        ..1073741824.0 => format!("{:.1} MiB", n / 1048576.0),
+        _ => format!("{:.1} GiB", n / 1073741824.0),
+    }
+}
+
+/// Rounded up: a guess that ends early is the kinder one.
+fn duration(seconds: f64) -> String {
+    let s = seconds.ceil() as i64;
+    let min = (s + 59) / 60;
+    if s < 60 {
+        format!("{s} s")
+    } else if min < 60 {
+        format!("{min} min")
+    } else {
+        format!("{} h {} min", min / 60, min % 60)
+    }
 }
 
 #[cfg(test)]
@@ -166,9 +283,9 @@ mod tests {
 
     #[test]
     fn progress_lines() {
-        let p = |s: &str| progress_text(&Event::parse(s).unwrap());
+        let p = |s: &str| Progress::default().text(&Event::parse(s).unwrap(), Instant::now());
         assert_eq!(
-            p(r#"{"tagName":"revisionCommitProgress","data":{"count":{"fileCount":2,"fileTotal":4}}}"#)
+            p(r#"{"tagName":"revisionCommitProgress","data":{"count":{"fileCount":2,"fileTotal":4,"discoveryComplete":true}}}"#)
                 .as_deref(),
             Some("Committed 2 of 4 files")
         );
