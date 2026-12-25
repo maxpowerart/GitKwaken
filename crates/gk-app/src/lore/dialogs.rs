@@ -36,6 +36,7 @@ pub enum LoreDialog {
     Forget(Vec<std::path::PathBuf>),
     /// Staging everything would delete many files.
     StageDeletions(Vec<String>),
+    Revision(super::revision_ops::RevisionDialog),
     /// Downloading the lore version GitKwaken was tested with.
     Tool,
 }
@@ -296,20 +297,24 @@ impl LoreDialog {
                 out
             }
             LoreDialog::AbortMerge => {
-                let (out, ()) = modal(
-                    ctx,
-                    "lore-abort",
-                    "Abort merge",
-                    420.0,
-                    "Abort merge",
-                    |ui, ctl| {
-                        ctl.danger = true;
-                        ui.label("Goes back to the state before the merge.");
-                        warning(ui, "Conflicts you have resolved so far are lost.");
-                    },
-                );
+                let what = tab.ops.unfinished(snap);
+                let title = format!("Abort {what}");
+                let (out, ()) = modal(ctx, "lore-abort", &title, 420.0, &title, |ui, ctl| {
+                    ctl.danger = true;
+                    if !snap.info.merging() {
+                        ctl.enter_ok = false;
+                    }
+                    ui.label(format!("Goes back to the state before the {what}."));
+                    if !snap.info.merging() {
+                        ui.label("What it changed in these files goes away:");
+                        let f = &snap.files;
+                        let part = f.staged.iter().chain(&f.unstaged).filter(|f| f.merged);
+                        file_list(ui, part.map(|f| f.path.clone()));
+                    }
+                    warning(ui, "Conflicts you have resolved so far are lost.");
+                });
                 if out == Outcome::Ok {
-                    s.run_op("Abort merge", Refresh::ALL, |l, c, e| {
+                    s.run_op(title, Refresh::ALL, |l, c, e| {
                         l.abort_merge(c, e).map(|_| String::new())
                     });
                 }
@@ -374,6 +379,7 @@ impl LoreDialog {
                 }
                 out
             }
+            LoreDialog::Revision(d) => return d.show(ctx, tab, snap),
             LoreDialog::Folders(d) => d.show(ctx, s, snap),
             LoreDialog::NewWorkspace(d) => d.show(ctx, tab, snap),
             LoreDialog::Workspaces(d) => return d.show(ctx, tab),

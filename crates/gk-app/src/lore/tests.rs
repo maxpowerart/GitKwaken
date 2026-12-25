@@ -8,6 +8,8 @@ use gk_lore::{
 };
 use std::sync::Arc;
 
+mod revisions;
+
 fn hash(n: i64) -> String {
     format!("{n:02x}").repeat(32)
 }
@@ -439,7 +441,6 @@ fn only_what_lore_can_do_is_offered() {
         "submodule",
         "worktree",
         "cherry",
-        "bisect",
         "git",
     ] {
         let l = labels.iter().find(|l| l.to_lowercase().contains(word));
@@ -450,6 +451,7 @@ fn only_what_lore_can_do_is_offered() {
         "Push",
         "Switch to release",
         "Merge release into main…",
+        "Bisect…",
     ] {
         assert!(labels.iter().any(|l| l == label), "{label} in {labels:?}");
     }

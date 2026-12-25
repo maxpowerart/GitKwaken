@@ -1,0 +1,15 @@
+# A whole bisect: the middle is good, so the last one brought the change.
+wait 4000
+rclick 600 217
+wait 600
+click 640 376
+wait 800
+key Enter
+wait 5000
+click 1251 120
+wait 5000
+shot $OUT/bisect-found.png
+click 1354 120
+wait 4000
+shot $OUT/bisect-end.png
+exit

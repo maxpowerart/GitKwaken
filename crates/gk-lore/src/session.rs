@@ -149,6 +149,24 @@ pub struct LoreSnapshot {
 }
 
 impl LoreSnapshot {
+    /// A revert or cherry-pick waits for its commit.
+    pub fn applying(&self) -> bool {
+        !self.info.merging() && self.files.applying()
+    }
+
+    /// A merge, revert or cherry-pick waits for its commit.
+    pub fn unfinished(&self) -> bool {
+        self.info.merging() || self.files.applying()
+    }
+
+    /// The branch has newer local revisions than the working copy: the
+    /// newest one's hash and number.
+    pub fn newer_here(&self) -> Option<(&str, i64)> {
+        let i = &self.info;
+        let newer = i.revision.is_some() && i.revision != i.local && i.number < i.local_number;
+        newer.then_some((i.local.as_deref()?, i.local_number))
+    }
+
     /// Revisions to push and to bring in, by number. Only known when the
     /// server answered; numbers differ after a merge, so this is a hint.
     pub fn ahead_behind(&self) -> Option<(i64, i64)> {

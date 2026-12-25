@@ -10,6 +10,8 @@ mod files;
 pub mod folders;
 mod history;
 mod locks;
+mod pages;
+mod revision_ops;
 mod sidebar;
 pub mod signin;
 mod statusbar;
@@ -49,6 +51,9 @@ pub struct LoreTab {
     pub files: files::FilesState,
     pub history: history::HistoryState,
     locks: locks::LocksState,
+    /// Opened over the view, the last one on top.
+    pages: Vec<pages::Page>,
+    ops: revision_ops::Ops,
     pub dialog: Option<LoreDialog>,
     /// The window had the keyboard focus last frame.
     focused: bool,
@@ -84,6 +89,9 @@ pub enum LoreCmd {
     Verify,
     FreeSpace,
     CopyHash,
+    Bisect,
+    /// From an older revision to the newest one of the branch.
+    Newest,
     Terminal,
     Explorer,
 }
@@ -139,6 +147,8 @@ impl LoreTab {
             files: Default::default(),
             history: Default::default(),
             locks: Default::default(),
+            pages: Vec::new(),
+            ops: Default::default(),
             dialog: None,
             focused: true,
             version_ok: false,
@@ -191,9 +201,13 @@ impl LoreTab {
     pub fn exec(&mut self, ctx: &egui::Context, cmd: LoreCmd, shared: &mut Shared) {
         let snap = self.session.snapshot();
         match cmd {
-            LoreCmd::View(v) => self.view = v,
+            LoreCmd::View(v) => {
+                self.pages.clear();
+                self.view = v;
+            }
             LoreCmd::Refresh => self.session.refresh(Refresh::ALL),
             LoreCmd::Commit => {
+                self.pages.clear();
                 self.view = LoreView::FileStatus;
                 self.files.commit.request_focus();
             }
@@ -244,6 +258,8 @@ impl LoreTab {
                 Some(h) => ctx.copy_text(h.clone()),
                 None => self.info("Select a revision in History first."),
             },
+            LoreCmd::Bisect => revision_ops::ask_bisect(self, &snap, None),
+            LoreCmd::Newest => revision_ops::newest(self, &snap),
             LoreCmd::Terminal => crate::views::toolbar::open_terminal(&self.root, shared),
             LoreCmd::Explorer => {
                 let _ = open::that(&self.root);
@@ -296,6 +312,7 @@ impl LoreTab {
         }
 
         let snap = self.session.snapshot();
+        self.ops.poll(&snap);
         if self.dialog.is_none()
             && let Some(op) = &snap.waits_for_login
         {
@@ -335,6 +352,9 @@ impl LoreTab {
                 }
                 return;
             }
+            if !self.pages.is_empty() {
+                return pages::show(ui, self, &snap, shared);
+            }
             match self.view {
                 LoreView::FileStatus => files::show(ui, self, &snap, shared),
                 LoreView::History => history::show(ui, self, &snap, shared),
@@ -362,7 +382,8 @@ impl LoreTab {
                 enabled,
             })
         };
-        let merging = snap.info.merging();
+        let merging = snap.unfinished();
+        let abort = format!("Abort {}…", self.ops.unfinished(snap));
         vec![
             e("Check the server", Some(Act::Fetch), LoreCmd::Refresh, true),
             e("Sync", Some(Act::Pull), LoreCmd::Sync, !merging),
@@ -375,7 +396,7 @@ impl LoreTab {
                 !merging,
             ),
             e("Merge…", None, LoreCmd::Merge(None), !merging),
-            e("Abort merge…", None, LoreCmd::AbortMerge, merging),
+            e(&abort, None, LoreCmd::AbortMerge, merging),
             None,
             e("Folders on disk…", None, LoreCmd::Folders, snap.loaded),
             e("Workspaces…", None, LoreCmd::Workspaces, true),
@@ -427,6 +448,12 @@ impl LoreTab {
                 None,
                 LoreCmd::CopyHash,
                 self.history.selected.is_some(),
+            ),
+            e(
+                "Bisect…",
+                None,
+                LoreCmd::Bisect,
+                self.ops.bisect.is_none() && !snap.unfinished() && snap.info.number > 1,
             ),
         ]
     }
@@ -535,15 +562,35 @@ fn banner(ui: &mut egui::Ui, tab: &mut LoreTab, snap: &LoreSnapshot, shared: &mu
             });
     };
     let mut cmd = None;
-    if snap.info.merging() {
+    if snap.unfinished() {
+        let what = tab.ops.unfinished(snap);
+        let name = what[..1].to_uppercase() + &what[1..];
         let text = match snap.files.unresolved() {
-            0 => "Merge in progress: all conflicts are resolved, commit to finish it.".to_string(),
-            1 => "Merge in progress: 1 file has conflicts. Resolve it, then commit.".to_string(),
-            n => format!("Merge in progress: {n} files have conflicts. Resolve them, then commit."),
+            0 => format!("{name} in progress: all conflicts are resolved, commit to finish it."),
+            1 => format!("{name} in progress: 1 file has conflicts. Resolve it, then commit."),
+            n => {
+                format!("{name} in progress: {n} files have conflicts. Resolve them, then commit.")
+            }
         };
         row(ui, "merge", &text, &mut |ui| {
-            if ui.button("Abort merge…").clicked() {
+            if ui.button(format!("Abort {what}…")).clicked() {
                 cmd = Some(LoreCmd::AbortMerge);
+            }
+        });
+    }
+    let mut step = None;
+    if let Some((text, state)) = tab.ops.bisect_text(snap) {
+        row(ui, "bisect", &text, &mut |ui| {
+            step = revision_ops::bisect_buttons(ui, state);
+        });
+    } else if let Some((_, n)) = snap.newer_here() {
+        let text = format!(
+            "The working copy is on revision #{}; the newest one of {} is #{n}.",
+            snap.info.number, snap.info.branch
+        );
+        row(ui, "older", &text, &mut |ui| {
+            if ui.button("Go to the newest").clicked() {
+                cmd = Some(LoreCmd::Newest);
             }
         });
     }
@@ -573,6 +620,9 @@ fn banner(ui: &mut egui::Ui, tab: &mut LoreTab, snap: &LoreSnapshot, shared: &mu
             }
         });
         tab.version_ok = hide;
+    }
+    if let Some(s) = step {
+        revision_ops::bisect_step(tab, s);
     }
     if let Some(c) = cmd {
         tab.exec(&ui.ctx().clone(), c, shared);

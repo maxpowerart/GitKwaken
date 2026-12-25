@@ -191,6 +191,12 @@ impl Files {
         self.is_clean()
     }
 
+    /// A revert or cherry-pick waits for its commit (or a merge, which
+    /// [`StatusInfo::merging`] tells). Lore marks only the files.
+    pub fn applying(&self) -> bool {
+        self.staged.iter().chain(&self.unstaged).any(|f| f.merged)
+    }
+
     pub fn unresolved(&self) -> usize {
         self.unstaged.iter().filter(|f| f.unresolved).count()
     }
@@ -282,7 +288,7 @@ impl Revision {
         let mut out: Vec<Revision> = Vec::new();
         for e in ev {
             match e.tag.as_str() {
-                "revisionHistoryEntry" | "revisionInfo" => out.push(Revision {
+                "revisionHistoryEntry" | "revisionInfo" | "fileHistory" => out.push(Revision {
                     hash: e.str("revision").into(),
                     number: e.int("revisionNumber"),
                     parents: e
@@ -332,6 +338,17 @@ pub struct RevisionFile {
 }
 
 impl RevisionFile {
+    pub(crate) fn from_event(e: &Event) -> Self {
+        Self {
+            path: e.str("path").replace('\\', "/"),
+            from: Some(e.str("fromPath"))
+                .filter(|f| !f.is_empty())
+                .map(|f| f.replace('\\', "/")),
+            size: e.int("size").max(0) as u64,
+            action: Action::parse(e.str("action")),
+        }
+    }
+
     pub fn kind(&self) -> Kind {
         self.action.kind()
     }
@@ -349,14 +366,7 @@ impl RevisionDetails {
         let mut files: Vec<RevisionFile> = ev
             .iter()
             .filter(|e| e.is("revisionInfoDelta") && e.flag("flagFile"))
-            .map(|e| RevisionFile {
-                path: e.str("path").replace('\\', "/"),
-                from: Some(e.str("fromPath"))
-                    .filter(|f| !f.is_empty())
-                    .map(str::to_string),
-                size: e.int("size").max(0) as u64,
-                action: Action::parse(e.str("action")),
-            })
+            .map(RevisionFile::from_event)
             .collect();
         files.sort_by(|a, b| a.path.cmp(&b.path));
         Some(Self { revision, files })

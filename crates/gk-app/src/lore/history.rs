@@ -3,6 +3,7 @@
 //! the background: contents of old revisions may come from the server.
 
 use super::LoreTab;
+use super::pages::FileAct;
 use crate::app::Shared;
 use crate::views::diff::DiffView;
 use crate::views::history::{cell_style, in_rect, split, table};
@@ -11,7 +12,7 @@ use gk_core::content::DiffTarget;
 use gk_core::{Load, ObjectId};
 use gk_lore::client::DiffOptions;
 use gk_lore::session::{HISTORY_STEP, HistoryQuery};
-use gk_lore::{LoreSnapshot, LoreTarget, Revision, RevisionDetails};
+use gk_lore::{LoreSnapshot, LoreTarget, Revision, RevisionDetails, RevisionFile};
 
 #[derive(Default)]
 pub struct HistoryState {
@@ -24,6 +25,17 @@ pub struct HistoryState {
     cols: table::Columns,
     diff: DiffView,
     page_rows: usize,
+    /// Scroll to the selection.
+    reveal: bool,
+}
+
+impl HistoryState {
+    /// Selects a revision and takes the filter away.
+    pub fn show(&mut self, hash: String) {
+        self.filter.clear();
+        self.selected = Some(hash);
+        self.reveal = true;
+    }
 }
 
 /// Rows whose text, author, hash or number (`#12`) contains `filter`.
@@ -51,7 +63,7 @@ fn matching(history: &[Revision], filter: &str) -> Vec<usize> {
 }
 
 /// Display name of a revision's author (an id on servers with login).
-fn author<'a>(snap: &'a LoreSnapshot, r: &'a Revision) -> &'a str {
+pub(super) fn author<'a>(snap: &'a LoreSnapshot, r: &'a Revision) -> &'a str {
     snap.remote.names.get(&r.author).unwrap_or(&r.author)
 }
 
@@ -189,7 +201,10 @@ fn revisions(
         .iter()
         .position(|&i| Some(&history[i].hash) == st.selected.as_ref());
     let focused = ui.memory(|m| m.has_focus(id));
-    let mut scroll = None;
+    let mut scroll = std::mem::take(&mut st.reveal)
+        .then_some(cur)
+        .flatten()
+        .map(table::ScrollTo::Reveal);
     let mut select = None;
     if focused {
         for (key, _) in table::nav_keys(ui) {
@@ -304,6 +319,7 @@ fn revisions(
     if let Some(row) = select.and_then(|t| rows.get(t)) {
         st.selected = Some(history[*row].hash.clone());
     }
+    let mut act = None;
     if let Some(r) = st
         .selected
         .as_ref()
@@ -313,6 +329,8 @@ fn revisions(
             ui.ctx().copy_text(r.hash.clone());
         }
         out.response.context_menu(|ui| {
+            act = super::revision_ops::menu(ui, &tab.ops, snap, r);
+            ui.separator();
             for (label, text) in [
                 ("Copy revision hash", r.hash.clone()),
                 ("Copy revision number", r.number.to_string()),
@@ -324,6 +342,9 @@ fn revisions(
                 }
             }
         });
+    }
+    if let Some(a) = act {
+        super::revision_ops::run(ui.ctx(), tab, snap, a);
     }
 }
 
@@ -368,8 +389,8 @@ fn details(ui: &mut Ui, tab: &mut LoreTab, snap: &LoreSnapshot, shared: &mut Sha
     let id = Id::new(("lore-details-split", &tab.path));
     let share = &mut tab.state.layout.detail_split;
     let (left, right) = split(ui, id, share, false, 140.0);
-    in_rect(ui, left, "lore-details-files", |ui| {
-        files(ui, st, &d, i, shared)
+    let act = in_rect(ui, left, "lore-details-files", |ui| {
+        files(ui, &mut st.file, &d.files, i, shared)
     });
     in_rect(ui, right, "lore-details-diff", |ui| {
         let f = &d.files[i];
@@ -393,11 +414,15 @@ fn details(ui: &mut Ui, tab: &mut LoreTab, snap: &LoreSnapshot, shared: &mut Sha
             shared,
         );
     });
+    let before = d.revision.parents.first();
+    if let Some((f, act)) = act.map(|(i, a)| (&d.files[i], a)) {
+        super::pages::open(ui.ctx(), tab, snap, f, before, &d.revision.hash, act);
+    }
 }
 
 /// The diff view tells targets apart by git object ids; the first 40 digits
 /// of a revision's hash do as well.
-fn id_of(hash: &str) -> Option<ObjectId> {
+pub(super) fn id_of(hash: &str) -> Option<ObjectId> {
     ObjectId::from_hex(hash.get(..40)?.as_bytes()).ok()
 }
 
@@ -470,9 +495,16 @@ fn header(ui: &mut Ui, snap: &LoreSnapshot, shared: &Shared, d: &RevisionDetails
         });
 }
 
-fn files(ui: &mut Ui, st: &mut HistoryState, d: &RevisionDetails, current: usize, shared: &Shared) {
+/// The files of a revision; returns what to open of which one.
+pub(super) fn files(
+    ui: &mut Ui,
+    selected: &mut Option<String>,
+    files: &[RevisionFile],
+    current: usize,
+    shared: &Shared,
+) -> Option<(usize, FileAct)> {
     let p = shared.palette;
-    let n = d.files.len();
+    let n = files.len();
     ui.label(
         RichText::new(match n {
             1 => "1 file changed".to_string(),
@@ -501,7 +533,7 @@ fn files(ui: &mut Ui, st: &mut HistoryState, d: &RevisionDetails, current: usize
     let visuals = ui.visuals().clone();
     let out = table::virtual_list(ui, id, n, row_h, scroll, |f, range| {
         for row in range {
-            let file = &d.files[row];
+            let file = &files[row];
             let rect = f.row_rect(row);
             let bg = table::paint_row_bg(f, row, rect, row == current, focused, &p, &visuals);
             let kind = file.kind();
@@ -526,20 +558,28 @@ fn files(ui: &mut Ui, st: &mut HistoryState, d: &RevisionDetails, current: usize
     if let Some((row, _)) = out.clicked {
         select = Some(row);
     }
-    if let Some(row) = select {
-        st.file = Some(d.files[row].path.clone());
+    if out.secondary.is_some() {
+        select = out.secondary;
     }
+    if let Some(row) = select {
+        *selected = Some(files[row].path.clone());
+    }
+    let mut act = None;
+    out.response.context_menu(|ui| {
+        act = super::pages::file_menu(ui, &files[current]);
+    });
     let hovered = out
         .response
         .hover_pos()
         .map(|p| (p.y - out.top) / out.row_h);
-    if let Some(file) = hovered.and_then(|r| d.files.get(r.max(0.0) as usize)) {
+    if let Some(file) = hovered.and_then(|r| files.get(r.max(0.0) as usize)) {
         out.response
             .on_hover_text_at_pointer(format!("{}\n{}", file.path, kind_text(file)));
     }
+    act.map(|a| (current, a))
 }
 
-fn kind_text(f: &gk_lore::RevisionFile) -> &'static str {
+fn kind_text(f: &RevisionFile) -> &'static str {
     use gk_lore::Action;
     match f.action {
         Action::Modify => "changed",

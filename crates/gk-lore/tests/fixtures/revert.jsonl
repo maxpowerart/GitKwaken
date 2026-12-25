@@ -1,0 +1,20 @@
+{"tagName":"revisionResolve","data":{"repository":"01a2af83f7c076c6888bd9012814c96e","branch":"e726318bbc3fd75ac8733a7e030cc35b","target":"number","revisionNumber":2,"revision":"0000000000000000000000000000000000000000000000000000000000000000","remote":1,"local":1}}
+{"tagName":"revertStartBegin","data":{"branch":"e726318bbc3fd75ac8733a7e030cc35b","revision":"4ba61ec07f8668b0d83977b94712d32e24d48022571558abd7b9d034ef3f4530","revisionNumber":2}}
+{"tagName":"revisionSyncProgress","data":{"fileUpdate":0,"fileUpdateTotal":0,"fileDelete":0,"fileDeleteTotal":0,"fileAutomerge":0,"fileConflict":0,"bytesUpdate":0,"bytesUpdateTotal":0,"discoveryComplete":true}}
+{"tagName":"revisionSyncProgress","data":{"fileUpdate":0,"fileUpdateTotal":0,"fileDelete":0,"fileDeleteTotal":0,"fileAutomerge":0,"fileConflict":0,"bytesUpdate":0,"bytesUpdateTotal":0,"discoveryComplete":true}}
+{"tagName":"revisionSyncProgress","data":{"fileUpdate":0,"fileUpdateTotal":0,"fileDelete":0,"fileDeleteTotal":0,"fileAutomerge":0,"fileConflict":0,"bytesUpdate":0,"bytesUpdateTotal":0,"discoveryComplete":true}}
+{"tagName":"revisionSyncFile","data":{"path":"d/f.txt","size":10,"action":"keep","flagFile":1}}
+{"tagName":"revisionSyncProgress","data":{"fileUpdate":0,"fileUpdateTotal":0,"fileDelete":0,"fileDeleteTotal":0,"fileAutomerge":1,"fileConflict":0,"bytesUpdate":0,"bytesUpdateTotal":0,"discoveryComplete":true}}
+{"tagName":"revisionSyncProgress","data":{"fileUpdate":0,"fileUpdateTotal":0,"fileDelete":0,"fileDeleteTotal":0,"fileAutomerge":1,"fileConflict":0,"bytesUpdate":0,"bytesUpdateTotal":0,"discoveryComplete":true}}
+{"tagName":"revertStartEnd","data":{"stats":{"fileUpdate":0,"fileUpdateTotal":0,"fileDelete":0,"fileDeleteTotal":0,"fileAutomerge":1,"fileConflict":0,"bytesUpdate":0,"bytesUpdateTotal":0,"discoveryComplete":true},"signature":"0eeb32b7344ab2ff56e01a1d6400e8ca137598e86a2facb167aad2220316880a","hasConflicts":0}}
+{"tagName":"revisionCommitBegin","data":{"unused":0}}
+{"tagName":"revisionCommitProgress","data":{"count":{"directoryCount":1,"directoryTotal":1,"fileCount":0,"fileTotal":1,"directoryDeleteCount":0,"fileModifyCount":0,"fileDeleteCount":0,"bytesTransferred":0,"bytesTotal":12,"discoveryComplete":true}}}
+{"tagName":"revisionCommitEnd","data":{"count":{"directoryCount":1,"directoryTotal":1,"fileCount":1,"fileTotal":1,"directoryDeleteCount":0,"fileModifyCount":1,"fileDeleteCount":0,"bytesTransferred":11,"bytesTotal":12,"discoveryComplete":true}}}
+{"tagName":"revisionCommitRevision","data":{"repository":"01a2af83f7c076c6888bd9012814c96e","branch":"e726318bbc3fd75ac8733a7e030cc35b","revision":"ac28a1048870099bf6b05204c3947f80e4bd3e318b237b58a34801c88ec03956","revisionNumber":6,"parent":"3f959a89aba11869029eb3d39b71d9168f9bb158c96fc0e1724adf35280d2bc8","parentOther":"0000000000000000000000000000000000000000000000000000000000000000"}}
+{"tagName":"metadata","data":{"key":"reverted-from","value":{"tagName":"hash","data":"4ba61ec07f8668b0d83977b94712d32e24d48022571558abd7b9d034ef3f4530"}}}
+{"tagName":"metadata","data":{"key":"branch","value":{"tagName":"context","data":"e726318bbc3fd75ac8733a7e030cc35b"}}}
+{"tagName":"metadata","data":{"key":"timestamp","value":{"tagName":"numeric","data":1798241036261}}}
+{"tagName":"metadata","data":{"key":"message","value":{"tagName":"string","data":""}}}
+{"tagName":"metadata","data":{"key":"created-by","value":{"tagName":"string","data":"Ann <ann@example.com>"}}}
+{"tagName":"metadata","data":{"key":"committed-by","value":{"tagName":"string","data":"Ann <ann@example.com>"}}}
+{"tagName":"complete","data":{"status":0,"error":{"errorCode":0,"message":"","traceLocations":[]}}}

@@ -248,6 +248,7 @@ pub fn show(ui: &mut Ui, tab: &mut LoreTab, snap: &LoreSnapshot, shared: &mut Sh
             }
         });
     if let Some(q) = history {
+        tab.pages.clear();
         tab.view = LoreView::History;
         tab.session.set_history(q);
     }

@@ -141,7 +141,7 @@ pub fn stage_everything(tab: &LoreTab, snap: &LoreSnapshot) {
 
 pub fn unstage_all(tab: &LoreTab, snap: &LoreSnapshot) {
     let paths = snap.files.staged.iter().map(|f| f.path.clone()).collect();
-    unstage(tab, paths, "Unstage all".into());
+    unstage(tab, snap, paths, "Unstage all".into());
 }
 
 /// Takes the folders out of `paths` that are gone from a copy with only some
@@ -175,7 +175,24 @@ fn stage(tab: &LoreTab, snap: &LoreSnapshot, mut paths: Vec<String>, label: Stri
     }
 }
 
-fn unstage(tab: &LoreTab, paths: Vec<String>, label: String) {
+fn unstage(tab: &LoreTab, snap: &LoreSnapshot, mut paths: Vec<String>, label: String) {
+    // Lore would forget what belongs to the revert, and aborting it would
+    // leave these files behind.
+    if snap.applying() {
+        let f = &snap.files.staged;
+        let part = |p: &mut String| {
+            f.binary_search_by(|f| f.path.as_str().cmp(p))
+                .is_ok_and(|i| f[i].merged)
+        };
+        let kept: Vec<String> = paths.extract_if(.., part).collect();
+        if !kept.is_empty() {
+            tab.info(format!(
+                "{} not unstaged: part of the {} in progress. Commit or abort it.",
+                what(&kept),
+                tab.ops.unfinished(snap)
+            ));
+        }
+    }
     if !paths.is_empty() {
         tab.session.run_op(label, Refresh::FILES, move |l, c, e| {
             l.unstage(&paths, c, e).map(|_| String::new())
@@ -449,6 +466,20 @@ fn lists(
     }
 }
 
+/// The name of a changed file in the working revision.
+fn committed_path(snap: &LoreSnapshot, path: &str) -> Option<String> {
+    let f = &snap.files;
+    let f = f
+        .staged
+        .iter()
+        .chain(&f.unstaged)
+        .find(|f| f.path == path)?;
+    match f.action {
+        gk_lore::Action::Add | gk_lore::Action::Copy => None,
+        _ => Some(f.from.clone().unwrap_or_else(|| path.to_string())),
+    }
+}
+
 fn handle(ui: &Ui, tab: &mut LoreTab, snap: &LoreSnapshot, side: Side, ev: Ev) {
     let unresolved = |p: &String| {
         let f = &snap.files.unstaged;
@@ -468,7 +499,7 @@ fn handle(ui: &Ui, tab: &mut LoreTab, snap: &LoreSnapshot, side: Side, ev: Ev) {
         Ev::Toggle(paths) => match side {
             Side::Staged => {
                 let label = format!("Unstage {}", what(&paths));
-                unstage(tab, paths, label);
+                unstage(tab, snap, paths, label);
             }
             Side::Unstaged => {
                 let (conflicts, paths): (Vec<_>, Vec<_>) = paths.into_iter().partition(unresolved);
@@ -508,14 +539,20 @@ fn handle(ui: &Ui, tab: &mut LoreTab, snap: &LoreSnapshot, side: Side, ev: Ev) {
         )),
         Ev::Lock(paths) => dialogs::lock(&tab.session, paths),
         Ev::Unlock(paths) => dialogs::ask_unlock(tab, snap, paths),
-        // Keyboard shortcuts of git-only actions.
-        Ev::History(_) | Ev::Blame(_) => {
-            tab.info("File history and blame are not available for Lore repositories yet.")
-        }
+        Ev::History(p) => match committed_path(snap, &p) {
+            Some(p) => super::pages::open_file(ui.ctx(), tab, p, None),
+            None => tab.info(format!("{p} is new: it has no history yet.")),
+        },
+        Ev::Blame(p) => match committed_path(snap, &p) {
+            Some(q) if q == p => super::pages::open_blame(ui.ctx(), tab, snap, p, None),
+            Some(q) => super::pages::open_blame(ui.ctx(), tab, snap, q, snap.info.revision.clone()),
+            None => tab.info(format!("{p} is new: all of it is from you.")),
+        },
         Ev::Stash(_)
         | Ev::Ignore(_)
         | Ev::IgnoreCustom(_)
         | Ev::MergeTool(_)
+        // Keyboard shortcuts of git-only actions.
         | Ev::ExternalDiff(_) => {}
     }
 }

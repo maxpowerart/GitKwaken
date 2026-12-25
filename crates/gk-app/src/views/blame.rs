@@ -3,6 +3,7 @@
 //! into a shared [`gk_core::blame::BlameFeed`]; each frame the view takes what
 //! arrived since the last one, so known lines show their commit right away
 //! and the rest keep a placeholder gutter until git reaches them.
+//! [`frame`] alone shows any feed; Lore tabs use it with their own.
 
 use crate::app::Shared;
 use crate::tab::{RepoTab, View};
@@ -145,6 +146,8 @@ pub struct BlameState {
     pub rev: Option<String>,
     /// View to return to.
     back: View,
+    /// Of a Lore repository, which has revisions instead of commits.
+    lore: bool,
     /// Earlier (path, rev) pairs, for "Back" after "Blame previous revision".
     stack: Vec<(String, Option<String>)>,
     feed: SharedBlameFeed,
@@ -161,9 +164,12 @@ pub struct BlameState {
     selected: Option<usize>,
 }
 
-enum Act {
+/// What the user asked for.
+pub enum Act {
     Back,
+    /// Show a commit in the history.
     Jump(String),
+    /// Blame a path at a commit.
     Previous(String, String),
 }
 
@@ -180,21 +186,9 @@ pub fn open_blame(tab: &mut RepoTab, path: String, rev: Option<String>) {
     }
     let (feed, cancel) = spawn_load(tab, &path, rev.clone());
     tab.blame = Some(Box::new(BlameState {
-        path,
-        rev,
         back,
         stack,
-        feed,
-        _cancel: CancelOnDrop(cancel),
-        seen_groups: 0,
-        data: None,
-        error: None,
-        query: String::new(),
-        matches: Vec::new(),
-        current: 0,
-        focus_search: false,
-        scroll_to: None,
-        selected: None,
+        ..BlameState::new(path, rev, feed, cancel)
     }));
     tab.view = View::Blame;
 }
@@ -230,6 +224,40 @@ fn find_ci(hay: &str, needle: &str, from: usize) -> Option<usize> {
 }
 
 impl BlameState {
+    fn new(path: String, rev: Option<String>, feed: SharedBlameFeed, cancel: CancelToken) -> Self {
+        Self {
+            path,
+            rev,
+            back: View::History,
+            lore: false,
+            stack: Vec::new(),
+            feed,
+            _cancel: CancelOnDrop(cancel),
+            seen_groups: 0,
+            data: None,
+            error: None,
+            query: String::new(),
+            matches: Vec::new(),
+            current: 0,
+            focus_search: false,
+            scroll_to: None,
+            selected: None,
+        }
+    }
+
+    /// For a feed that a Lore tab fills until `cancel`.
+    pub fn lore(
+        path: String,
+        rev: Option<String>,
+        feed: SharedBlameFeed,
+        cancel: CancelToken,
+    ) -> Self {
+        Self {
+            lore: true,
+            ..Self::new(path, rev, feed, cancel)
+        }
+    }
+
     /// Takes what the worker published since the last frame.
     fn poll(&mut self) {
         if self.error.is_some() || self.data.as_ref().is_some_and(|d| d.done) {
@@ -297,6 +325,45 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, _snap: &Snapshot, shared: &mut Share
         tab.view = View::History;
         return;
     };
+    match frame(ui, &tab.path, st, shared) {
+        Some(Act::Back) => {
+            if let Some((path, rev)) = st.stack.pop() {
+                let stack = std::mem::take(&mut st.stack);
+                open_blame(tab, path, rev);
+                if let Some(b) = tab.blame.as_deref_mut() {
+                    b.stack = stack;
+                }
+            } else {
+                let back = st.back;
+                tab.blame = None;
+                tab.view = back;
+            }
+        }
+        Some(Act::Jump(id)) => {
+            tab.sidebar.jump_to = Some(id);
+            tab.view = View::History;
+        }
+        Some(Act::Previous(id, path)) => {
+            let here = (st.path.clone(), st.rev.clone());
+            let mut stack = std::mem::take(&mut st.stack);
+            stack.push(here);
+            open_blame(tab, path, Some(id));
+            if let Some(b) = tab.blame.as_deref_mut() {
+                b.stack = stack;
+            }
+        }
+        None => {}
+    }
+}
+
+/// Shows one blame; `key` tells tabs apart.
+pub fn frame(
+    ui: &mut Ui,
+    key: &std::path::Path,
+    st: &mut BlameState,
+    shared: &mut Shared,
+) -> Option<Act> {
+    let commits = if st.lore { "revisions" } else { "commits" };
     st.poll();
     let streaming = st.error.is_none() && !st.data.as_ref().is_some_and(|d| d.done);
     if streaming {
@@ -310,7 +377,7 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, _snap: &Snapshot, shared: &mut Share
         st.focus_search = true;
     }
 
-    egui::Panel::top(egui::Id::new(("blame-head", &tab.path))).show(ui, |ui| {
+    egui::Panel::top(egui::Id::new(("blame-head", key))).show(ui, |ui| {
         ui.add_space(2.0);
         ui.horizontal(|ui| {
             let back_hint = if st.stack.is_empty() {
@@ -328,7 +395,7 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, _snap: &Snapshot, shared: &mut Share
             ui.label(egui::RichText::new("Blame").strong());
             ui.label(egui::RichText::new(&st.path).strong());
             let rev = st.rev.as_deref().map(|r| {
-                if r.len() == 40 {
+                if r.len() >= 40 {
                     crate::util::short_id(r)
                 } else {
                     r
@@ -340,10 +407,10 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, _snap: &Snapshot, shared: &mut Share
             if let Some(d) = &st.data {
                 let n = d.len();
                 let text = if d.done {
-                    format!("{n} lines · {} commits", d.commits.len())
+                    format!("{n} lines · {} {commits}", d.commits.len())
                 } else {
                     format!(
-                        "blaming… {} of {n} lines · {} commits",
+                        "blaming… {} of {n} lines · {} {commits}",
                         d.known,
                         d.commits.len()
                     )
@@ -415,39 +482,15 @@ pub fn show(ui: &mut Ui, tab: &mut RepoTab, _snap: &Snapshot, shared: &mut Share
         ui.add_space(12.0);
         ui.horizontal(|ui| {
             ui.spinner();
-            ui.label("Running git blame…");
+            ui.label(if st.lore {
+                "Asking Lore…"
+            } else {
+                "Running git blame…"
+            });
         });
     }
 
-    match act {
-        Some(Act::Back) => {
-            if let Some((path, rev)) = st.stack.pop() {
-                let stack = std::mem::take(&mut st.stack);
-                open_blame(tab, path, rev);
-                if let Some(b) = tab.blame.as_deref_mut() {
-                    b.stack = stack;
-                }
-            } else {
-                let back = st.back;
-                tab.blame = None;
-                tab.view = back;
-            }
-        }
-        Some(Act::Jump(id)) => {
-            tab.sidebar.jump_to = Some(id);
-            tab.view = View::History;
-        }
-        Some(Act::Previous(id, path)) => {
-            let here = (st.path.clone(), st.rev.clone());
-            let mut stack = std::mem::take(&mut st.stack);
-            stack.push(here);
-            open_blame(tab, path, Some(id));
-            if let Some(b) = tab.blame.as_deref_mut() {
-                b.stack = stack;
-            }
-        }
-        None => {}
-    }
+    act
 }
 
 fn heat_color(p: &crate::theme::Palette, heat: f32) -> Color32 {
@@ -591,7 +634,7 @@ fn body(
                 );
                 painter.rect_filled(bar, 3.0, skeleton);
                 ui.interact(gr, ui.id().with(("blame-gutter", i)), Sense::hover())
-                    .on_hover_text("git blame has not reached this line yet");
+                    .on_hover_text("Not known yet who changed this line");
                 continue;
             };
 
@@ -676,7 +719,7 @@ fn body(
                 let prev = c.previous.clone();
                 if ui
                     .add_enabled(prev.is_some(), egui::Button::new("Blame previous revision"))
-                    .on_disabled_hover_text("This commit added the lines")
+                    .on_disabled_hover_text("The lines were added here")
                     .clicked()
                 {
                     if let Some((id, path)) = prev {
@@ -692,7 +735,14 @@ fn body(
                     ui.close();
                 }
                 if ui
-                    .add_enabled(!uncommitted, egui::Button::new("Copy commit id"))
+                    .add_enabled(
+                        !uncommitted,
+                        egui::Button::new(if st.lore {
+                            "Copy revision hash"
+                        } else {
+                            "Copy commit id"
+                        }),
+                    )
                     .clicked()
                 {
                     ui.ctx().copy_text(c.id.clone());

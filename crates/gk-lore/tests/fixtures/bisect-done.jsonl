@@ -1,0 +1,10 @@
+{"tagName":"revisionResolve","data":{"repository":"01a2af83f7c076c6888bd9012814c96e","branch":"e726318bbc3fd75ac8733a7e030cc35b","target":"number","revisionNumber":3,"revision":"0000000000000000000000000000000000000000000000000000000000000000","remote":1,"local":1}}
+{"tagName":"revisionResolve","data":{"repository":"01a2af83f7c076c6888bd9012814c96e","branch":"e726318bbc3fd75ac8733a7e030cc35b","target":"number","revisionNumber":4,"revision":"0000000000000000000000000000000000000000000000000000000000000000","remote":1,"local":1}}
+{"tagName":"revisionSyncTarget","data":{"remote":"lore://127.0.0.1:23871","repository":"01a2af83f7c076c6888bd9012814c96e","branch":"e726318bbc3fd75ac8733a7e030cc35b","branchName":"main","sourceRevision":"6a1736f5cf4b9d4bf497364942df29aa1150c31e132be3fa5e5e28fc6e5c3e84","sourceRevisionNumber":3,"targetRevision":"16fac436a4c9754cd9a3f161a7151a57bf2dcb32ed4a032fb6a20e7be5a78b96","targetRevisionNumber":4,"isLatest":1,"local":1,"remoteAvailable":1,"remoteAuthorized":1,"remoteUnauthenticated":0}}
+{"tagName":"revisionSyncProgress","data":{"fileUpdate":0,"fileUpdateTotal":2,"fileDelete":0,"fileDeleteTotal":0,"fileAutomerge":0,"fileConflict":0,"bytesUpdate":0,"bytesUpdateTotal":21,"discoveryComplete":true}}
+{"tagName":"revisionSyncFile","data":{"path":"d/f.txt","size":12,"action":"keep","flagFile":1}}
+{"tagName":"revisionSyncFile","data":{"path":"new.txt","size":9,"action":"keep","flagFile":1}}
+{"tagName":"revisionSyncProgress","data":{"fileUpdate":2,"fileUpdateTotal":2,"fileDelete":0,"fileDeleteTotal":0,"fileAutomerge":0,"fileConflict":0,"bytesUpdate":21,"bytesUpdateTotal":21,"discoveryComplete":true}}
+{"tagName":"revisionSyncRevision","data":{"branch":"e726318bbc3fd75ac8733a7e030cc35b","revision":"16fac436a4c9754cd9a3f161a7151a57bf2dcb32ed4a032fb6a20e7be5a78b96","revisionNumber":4,"flagMerge":false,"flagConflict":false}}
+{"tagName":"revisionBisect","data":{"startRevisionNumber":3,"targetRevisionNumber":4,"endRevisionNumber":4,"done":true}}
+{"tagName":"complete","data":{"status":0,"error":{"errorCode":0,"message":"","traceLocations":[]}}}
