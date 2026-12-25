@@ -9,7 +9,9 @@
 //! [`LoreSession`] is what the UI talks to: like `gk_core::Session` it hands
 //! out immutable snapshots and runs every command on background threads.
 
+pub mod branches;
 pub mod client;
+pub mod dependencies;
 pub mod event;
 pub mod model;
 pub mod patch;
@@ -19,7 +21,9 @@ pub mod tool;
 pub mod view;
 pub mod volume;
 
+pub use branches::{BranchDiff, BranchFile, LeftBehind, MergeOutcome};
 pub use client::{CloneOptions, Lore, LoreError, Side};
+pub use dependencies::{Dependency, Follow, KeptFiles};
 pub use event::Event;
 pub use model::{
     Action, Branch, CopyPlan, FileEntry, Files, GitOrigin, Instance, Lock, Notice, Revision,

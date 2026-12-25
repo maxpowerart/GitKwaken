@@ -7,6 +7,8 @@
 //!
 //! The server listens on 127.0.0.1 only; every file is in a temp folder.
 
+#[path = "server/branches.rs"]
+mod branches;
 mod issuer;
 
 use gk_cli::{CancelToken, CommandLog};

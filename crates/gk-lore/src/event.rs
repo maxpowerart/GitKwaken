@@ -16,6 +16,7 @@ pub mod code {
     pub const NOT_CONNECTED: i64 = 29;
     pub const BRANCH_ADVANCED: i64 = 41;
     pub const LOCAL_MODIFICATIONS: i64 = 44;
+    pub const DELETE_PROTECTED: i64 = 47;
 }
 
 /// One event. Accessors never fail: a missing or differently typed field

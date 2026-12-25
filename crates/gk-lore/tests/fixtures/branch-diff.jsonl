@@ -1,0 +1,12 @@
+{"tagName":"branchDiffBegin","data":{"sourceBranch":"01a2af89bc6277f68cf83bd868fd10d8","sourceBranchName":"feature/trees","sourceRevision":"c4c5f1904d599f4d30101df4fe1e857c82b3c4d529e158b396146f30f1e82fe8","targetBranch":"e726318bbc3fd75ac8733a7e030cc35b","targetBranchName":"main","targetRevision":"fce0db44b6772ae7b7cbc262ea659042825716b4f800eec374b6e53985489712","baseRevision":"3521b8a6413de377555ba3987af79f277ed591027df2dc312200d34ec615b540"}}
+{"tagName":"branchDiffChangeBegin","data":{"changesCount":4}}
+{"tagName":"branchDiffChange","data":{"change":{"action":"add","path":"added.txt","automerged":false,"fromPath":""}}}
+{"tagName":"branchDiffChange","data":{"change":{"action":"delete","path":"gone.txt","automerged":false,"fromPath":""}}}
+{"tagName":"branchDiffChange","data":{"change":{"action":"move","path":"maps/new.txt","automerged":false,"fromPath":"old.txt"}}}
+{"tagName":"branchDiffChange","data":{"change":{"action":"keep","path":"docs/list.txt","automerged":true,"fromPath":""}}}
+{"tagName":"branchDiffChangeEnd","data":{"unused":0}}
+{"tagName":"branchDiffConflictBegin","data":{"conflictsCount":1}}
+{"tagName":"branchDiffConflict","data":{"sourceChange":{"action":"keep","path":"docs/guide.md","automerged":false,"fromPath":""},"targetChange":{"action":"keep","path":"docs/guide.md","automerged":false,"fromPath":""}}}
+{"tagName":"branchDiffConflictEnd","data":{"unused":0}}
+{"tagName":"branchDiffEnd","data":{"unused":0}}
+{"tagName":"complete","data":{"status":0,"error":{"errorCode":0,"message":"","traceLocations":[]}}}
