@@ -33,6 +33,18 @@ pub struct CommandLog(Arc<Mutex<Inner>>);
 
 impl CommandLog {
     pub(crate) fn push(&self, cwd: &Path, args: &[&str], duration: Duration, out: &Output) {
+        self.push_program("git", cwd, args, duration, out);
+    }
+
+    /// Logs a finished command of another program (e.g. `lore`).
+    pub fn push_program(
+        &self,
+        program: &str,
+        cwd: &Path,
+        args: &[&str],
+        duration: Duration,
+        out: &Output,
+    ) {
         let mut output = String::new();
         for part in [&out.stdout, &out.stderr] {
             if part.is_empty() || output.len() >= MAX_OUTPUT {
@@ -44,7 +56,7 @@ impl CommandLog {
                 output.push('\n');
             }
         }
-        let command = std::iter::once("git")
+        let command = std::iter::once(program)
             .chain(args.iter().copied())
             .map(|a| {
                 if a.contains(' ') {
