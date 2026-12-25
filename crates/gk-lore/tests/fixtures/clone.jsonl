@@ -1,0 +1,6 @@
+{"tagName":"repositoryCloneBegin","data":{"repository":"01a2aed3026e70429314d1cc27ae5069","branch":"main","revision":"253c25b69142e76fce73bc7edd5f0d94eb281e0029a7061c47bf85f1365b46e7","path":"C:/work/my-project"}}
+{"tagName":"log","data":{"level":"info","category":0,"timestamp":1798229396998,"location":"lore_revision::repository::clone","message":"Pull state 253c25b69142e76fce73bc7edd5f0d94eb281e0029a7061c47bf85f1365b46e7"}}
+{"tagName":"repositoryCloneProgress","data":{"count":{"fileComplete":0,"fileRetain":0,"fileReplace":0,"fileCount":5,"fileInflight":5,"fragmentInflight":0,"bytesTransferred":0,"bytesTotal":38,"discoveryComplete":true}}}
+{"tagName":"repositoryCloneProgress","data":{"count":{"fileComplete":5,"fileRetain":0,"fileReplace":0,"fileCount":5,"fileInflight":0,"fragmentInflight":0,"bytesTransferred":38,"bytesTotal":38,"discoveryComplete":true}}}
+{"tagName":"repositoryCloneEnd","data":{"branch":"main","revision":"253c25b69142e76fce73bc7edd5f0d94eb281e0029a7061c47bf85f1365b46e7","count":{"fileComplete":5,"fileRetain":0,"fileReplace":0,"fileCount":5,"fileInflight":0,"fragmentInflight":0,"bytesTransferred":38,"bytesTotal":38,"discoveryComplete":true}}}
+{"tagName":"complete","data":{"status":0,"error":{"errorCode":0,"message":"","traceLocations":[]}}}

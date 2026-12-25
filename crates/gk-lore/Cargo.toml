@@ -1,0 +1,20 @@
+[package]
+name = "gk-lore"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lore (https://github.com/EpicGames/lore) backend of GitKwaken: drives the lore CLI."
+
+[dependencies]
+anyhow = { workspace = true }
+parking_lot = { workspace = true }
+crossbeam-channel = { workspace = true }
+serde_json = "1"
+toml = "1"
+gk-cli = { path = "../gk-cli" }
+gk-core = { path = "../gk-core" }
+gk-diff = { path = "../gk-diff" }
+gk-status = { path = "../gk-status" }
+
+[dev-dependencies]
+tempfile = "3"

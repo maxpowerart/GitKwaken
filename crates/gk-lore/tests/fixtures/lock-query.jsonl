@@ -1,0 +1,4 @@
+{"tagName":"lockFileQueryBegin","data":{"count":2}}
+{"tagName":"lockFileQuery","data":{"branch":"e726318bbc3fd75ac8733a7e030cc35b","path":"assets/hero.bin","owner":"<unknown>","lockedAt":1798229399400}}
+{"tagName":"lockFileQuery","data":{"branch":"e726318bbc3fd75ac8733a7e030cc35b","path":"docs/guide.md","owner":"<unknown>","lockedAt":1798229399400}}
+{"tagName":"complete","data":{"status":0,"error":{"errorCode":0,"message":"","traceLocations":[]}}}

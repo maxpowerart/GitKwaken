@@ -1,0 +1,408 @@
+//! What the UI shows of a Lore repository, built from [`Event`]s.
+
+use crate::event::{Event, flag_of, int_of, str_of};
+use gk_status::{Conflict, Kind};
+use std::collections::HashMap;
+
+/// A missing revision is written as 64 zeros.
+pub fn hash_or_none(h: &str) -> Option<String> {
+    (!h.is_empty() && h.bytes().any(|b| b != b'0')).then(|| h.to_string())
+}
+
+/// `lore status`: where the working copy is.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct StatusInfo {
+    pub repository: String,
+    pub branch_id: String,
+    pub branch: String,
+    /// Revision the working copy holds (`None` in a new repository).
+    pub revision: Option<String>,
+    pub number: i64,
+    pub staged: Option<String>,
+    pub merged: Option<String>,
+    /// Latest local revision of the branch.
+    pub local: Option<String>,
+    pub local_number: i64,
+    pub remote: Option<String>,
+    pub remote_number: i64,
+    pub local_ahead: bool,
+    pub remote_ahead: bool,
+    pub remote_available: bool,
+    pub remote_authorized: bool,
+    pub remote_unauthenticated: bool,
+    pub remote_branch_exists: bool,
+}
+
+impl StatusInfo {
+    pub fn from_events(ev: &[Event]) -> Option<Self> {
+        let e = ev.iter().find(|e| e.is("repositoryStatusRevision"))?;
+        Some(Self {
+            repository: e.str("repository").into(),
+            branch_id: e.str("branch").into(),
+            branch: e.str("branchName").into(),
+            revision: hash_or_none(e.str("revision")),
+            number: e.int("revisionNumber"),
+            staged: hash_or_none(e.str("revisionStaged")),
+            merged: hash_or_none(e.str("revisionMerged")),
+            local: hash_or_none(e.str("revisionLocal")),
+            local_number: e.int("revisionLocalNumber"),
+            remote: hash_or_none(e.str("revisionRemote")),
+            remote_number: e.int("revisionRemoteNumber"),
+            local_ahead: e.flag("isLocalAhead"),
+            remote_ahead: e.flag("isRemoteAhead"),
+            remote_available: e.flag("remoteAvailable"),
+            remote_authorized: e.flag("remoteAuthorized"),
+            remote_unauthenticated: e.flag("remoteUnauthenticated"),
+            remote_branch_exists: e.flag("remoteBranchExist"),
+        })
+    }
+
+    /// A merge waits for its commit. Lore keeps `revisionMerged` after the
+    /// merge is committed; only together with a staged state is it pending.
+    pub fn merging(&self) -> bool {
+        self.merged.is_some() && self.staged.is_some()
+    }
+
+    /// The working copy holds a revision the branch does not lead to: it was
+    /// committed here, then the branch pointer moved (seen when another
+    /// instance over the same shared store was cloned before the push).
+    /// Syncing would leave that revision without a branch.
+    pub fn working_revision_orphaned(&self) -> bool {
+        self.revision.is_some() && self.revision != self.local && self.number >= self.local_number
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    /// Lore's "keep": the file stays, its content changed.
+    Modify,
+    Add,
+    Delete,
+    Move,
+    Copy,
+}
+
+impl Action {
+    /// Unknown actions count as a modification.
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "add" => Action::Add,
+            "delete" => Action::Delete,
+            "move" => Action::Move,
+            "copy" => Action::Copy,
+            _ => Action::Modify,
+        }
+    }
+
+    fn kind(self) -> Kind {
+        match self {
+            Action::Modify => Kind::Modified,
+            Action::Add => Kind::Added,
+            Action::Delete => Kind::Deleted,
+            Action::Move => Kind::Renamed,
+            Action::Copy => Kind::Copied,
+        }
+    }
+}
+
+/// A changed file in the working copy.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileEntry {
+    pub path: String,
+    /// Old path of a move or copy.
+    pub from: Option<String>,
+    pub size: u64,
+    pub action: Action,
+    /// Only for folders without changed files in them (e.g. a new empty one).
+    pub dir: bool,
+    pub staged: bool,
+    /// Conflicted by a merge and not resolved yet.
+    pub unresolved: bool,
+    /// Brought in by the merge in progress.
+    pub merged: bool,
+}
+
+impl FileEntry {
+    pub fn kind(&self) -> Kind {
+        if self.unresolved {
+            Kind::Conflict(Conflict::BothModified)
+        } else if self.action == Action::Add && !self.staged {
+            Kind::Untracked
+        } else {
+            self.action.kind()
+        }
+    }
+}
+
+/// Changed files, each list sorted by path. A file is in exactly one list:
+/// Lore stages a path, not its content, so what is committed is the file as
+/// it is on disk at commit time.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Files {
+    pub staged: Vec<FileEntry>,
+    pub unstaged: Vec<FileEntry>,
+}
+
+impl Files {
+    pub fn from_events(ev: &[Event]) -> Self {
+        let mut all: Vec<FileEntry> = ev
+            .iter()
+            .filter(|e| e.is("repositoryStatusFile") && !e.str("path").is_empty())
+            .map(|e| FileEntry {
+                path: e.str("path").replace('\\', "/"),
+                from: Some(e.str("fromPath"))
+                    .filter(|f| !f.is_empty())
+                    .map(str::to_string),
+                size: e.int("size").max(0) as u64,
+                action: Action::parse(e.str("action")),
+                dir: e.str("type") == "directory",
+                staged: e.flag("flagStaged"),
+                unresolved: e.flag("flagConflictUnresolved"),
+                merged: e.flag("flagMerged"),
+            })
+            .collect();
+        all.sort_by(|a, b| a.path.cmp(&b.path));
+        all.dedup_by(|a, b| a.path == b.path);
+        // Every folder on the way to a changed file is reported too.
+        let parents: std::collections::HashSet<String> = all
+            .iter()
+            .filter(|f| !f.dir)
+            .flat_map(|f| {
+                f.path
+                    .match_indices('/')
+                    .map(|(i, _)| f.path[..i].to_string())
+            })
+            .collect();
+        all.retain(|f| !f.dir || !parents.contains(&f.path));
+        let (staged, unstaged) = all.into_iter().partition(|f| f.staged && !f.unresolved);
+        Self { staged, unstaged }
+    }
+
+    pub fn is_clean(&self) -> bool {
+        self.staged.is_empty() && self.unstaged.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.staged.len() + self.unstaged.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.is_clean()
+    }
+
+    pub fn unresolved(&self) -> usize {
+        self.unstaged.iter().filter(|f| f.unresolved).count()
+    }
+}
+
+/// One revision of a branch's history.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Revision {
+    pub hash: String,
+    /// Sequential number of the revision on its branch.
+    pub number: i64,
+    pub parents: Vec<String>,
+    pub branch_id: String,
+    pub message: String,
+    /// Empty when the revision records none (no login and no identity).
+    pub author: String,
+    /// Milliseconds since the epoch.
+    pub time_ms: i64,
+}
+
+impl Revision {
+    pub fn is_merge(&self) -> bool {
+        self.parents.len() > 1
+    }
+
+    pub fn summary(&self) -> &str {
+        self.message
+            .trim_start()
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim()
+    }
+
+    /// Reads the revisions of `history` and `revision info`: a header event
+    /// followed by the revision's `metadata` events.
+    pub fn from_events(ev: &[Event]) -> Vec<Revision> {
+        let mut out: Vec<Revision> = Vec::new();
+        for e in ev {
+            match e.tag.as_str() {
+                "revisionHistoryEntry" | "revisionInfo" => out.push(Revision {
+                    hash: e.str("revision").into(),
+                    number: e.int("revisionNumber"),
+                    parents: e
+                        .data
+                        .get("parent")
+                        .and_then(|p| p.as_array())
+                        .map(|a| a.iter().filter_map(|p| hash_or_none(p.as_str()?)).collect())
+                        .unwrap_or_default(),
+                    ..Default::default()
+                }),
+                "metadata" => {
+                    let (Some(r), Some(v)) = (out.last_mut(), e.data.get("value")) else {
+                        continue;
+                    };
+                    match e.str("key") {
+                        "message" => r.message = str_of(v, "data").into(),
+                        "branch" => r.branch_id = str_of(v, "data").into(),
+                        "timestamp" => r.time_ms = int_of(v, "data"),
+                        "created-by" => r.author = str_of(v, "data").into(),
+                        "committed-by" if r.author.is_empty() => {
+                            r.author = str_of(v, "data").into()
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+}
+
+/// A file changed by a revision, relative to its first parent.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RevisionFile {
+    pub path: String,
+    pub from: Option<String>,
+    pub size: u64,
+    pub action: Action,
+}
+
+impl RevisionFile {
+    pub fn kind(&self) -> Kind {
+        self.action.kind()
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RevisionDetails {
+    pub revision: Revision,
+    pub files: Vec<RevisionFile>,
+}
+
+impl RevisionDetails {
+    pub fn from_events(ev: &[Event]) -> Option<Self> {
+        let revision = Revision::from_events(ev).into_iter().next()?;
+        let mut files: Vec<RevisionFile> = ev
+            .iter()
+            .filter(|e| e.is("revisionInfoDelta") && e.flag("flagFile"))
+            .map(|e| RevisionFile {
+                path: e.str("path").replace('\\', "/"),
+                from: Some(e.str("fromPath"))
+                    .filter(|f| !f.is_empty())
+                    .map(str::to_string),
+                size: e.int("size").max(0) as u64,
+                action: Action::parse(e.str("action")),
+            })
+            .collect();
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        Some(Self { revision, files })
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Branch {
+    pub id: String,
+    pub name: String,
+    pub latest: Option<String>,
+    pub creator: String,
+    pub current: bool,
+}
+
+impl Branch {
+    /// `branch list [--remote]`, sorted by name.
+    pub fn from_events(ev: &[Event]) -> Vec<Branch> {
+        let mut v: Vec<Branch> = ev
+            .iter()
+            .filter(|e| e.is("branchListEntry") && !e.flag("archived"))
+            .map(|e| Branch {
+                id: e.str("id").into(),
+                name: e.str("name").into(),
+                latest: hash_or_none(e.str("latest")),
+                creator: e.str("creator").into(),
+                current: e.flag("isCurrent"),
+            })
+            .collect();
+        v.sort_by_cached_key(|b| b.name.to_lowercase());
+        v
+    }
+}
+
+/// A file lock. Advisory: Lore does not stop anybody else from committing
+/// and pushing the file.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Lock {
+    pub path: String,
+    pub branch_id: String,
+    /// User id; `None` when the server cannot tell (it runs without login).
+    pub owner: Option<String>,
+    pub locked_ms: i64,
+}
+
+impl Lock {
+    pub fn from_events(ev: &[Event]) -> Vec<Lock> {
+        let mut v: Vec<Lock> = ev
+            .iter()
+            .filter(|e| e.is("lockFileQuery"))
+            .map(|e| Lock {
+                path: e.str("path").replace('\\', "/"),
+                branch_id: e.str("branch").into(),
+                owner: Some(e.str("owner"))
+                    .filter(|o| !o.is_empty() && *o != "<unknown>")
+                    .map(str::to_string),
+                locked_ms: e.int("lockedAt"),
+            })
+            .collect();
+        v.sort_by(|a, b| a.path.cmp(&b.path));
+        v
+    }
+
+    /// The lock covers `path`: the file itself or a folder above it.
+    pub fn covers(&self, path: &str) -> bool {
+        path.strip_prefix(self.path.as_str())
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    }
+}
+
+/// Display names of user ids (`authUserInfo` events).
+pub fn user_names(ev: &[Event]) -> HashMap<String, String> {
+    ev.iter()
+        .filter(|e| e.is("authUserInfo") && !e.str("name").is_empty())
+        .map(|e| (e.str("id").to_string(), e.str("name").to_string()))
+        .collect()
+}
+
+/// Patch text of `path` in the output of `lore diff`; `None` when lore
+/// reports no difference.
+pub fn patch_of<'a>(ev: &'a [Event], path: &str) -> Option<&'a str> {
+    let mut diffs = ev.iter().filter(|e| e.is("fileDiff"));
+    let first = diffs.next()?;
+    if first.str("path").replace('\\', "/") == path {
+        return Some(first.str("patch"));
+    }
+    diffs
+        .find(|e| e.str("path").replace('\\', "/") == path)
+        .map(|e| e.str("patch"))
+}
+
+/// Conflicts left by `branch merge` or `sync`.
+pub fn conflicts(ev: &[Event]) -> Vec<String> {
+    ev.iter()
+        .filter(|e| e.is("branchMergeConflictFile"))
+        .map(|e| e.str("path").to_string())
+        .collect()
+}
+
+/// The merge needs the user (`branchMergeStartEnd`).
+pub fn has_conflicts(ev: &[Event]) -> bool {
+    ev.iter()
+        .any(|e| e.is("branchMergeStartEnd") && flag_of(&e.data, "hasConflicts"))
+        || !conflicts(ev).is_empty()
+}
+
+#[cfg(test)]
+mod tests;

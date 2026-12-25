@@ -1,0 +1,3 @@
+{"tagName":"branchCreate","data":{"name":"feature/one","latest":"dfec484dea90dd146ebfc614bd5cf7a0ee67999eb78222c41641113a4424e752","isCommit":false}}
+{"tagName":"branchScope","data":{"branch":"01a2aed314b871c8ab009af1a28fa26f","scope":"59bbe6d036514ec8e817bf5cc0fa7576","name":"default","inherited":true}}
+{"tagName":"complete","data":{"status":0,"error":{"errorCode":0,"message":"","traceLocations":[]}}}

@@ -1,0 +1,4 @@
+{"tagName":"lockFileAcquireBegin","data":{"count":2,"ignored":0}}
+{"tagName":"lockFileAcquire","data":{"path":"assets/hero.bin"}}
+{"tagName":"lockFileAcquire","data":{"path":"docs/guide.md"}}
+{"tagName":"complete","data":{"status":0,"error":{"errorCode":0,"message":"","traceLocations":[]}}}

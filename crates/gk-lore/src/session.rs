@@ -1,0 +1,937 @@
+//! An opened Lore working copy: background refresh, one queue of write
+//! operations and lazily loaded diffs. The UI only reads snapshots.
+//!
+//! Threads per session:
+//! - `gk-lore-local`: status, local branches and history; never needs the
+//!   server;
+//! - `gk-lore-remote`: comparison with the server, its branches and the
+//!   locks, on open, after operations, on request and every few minutes. Kept
+//!   apart because a server that is down costs seconds per command;
+//! - `gk-lore-ops`: the write operations, one after another;
+//! - `gk-lore-events`: file watcher events.
+//!
+//! Lazy loads (diffs, revision details) run on short-lived threads, at most
+//! [`MAX_LOADS`] at once; one the user has already clicked away from is
+//! skipped.
+
+use crate::client::{DiffOptions, Lore, LoreError};
+use crate::event::{self, Event};
+use crate::model::{Action, Branch, Files, Lock, Revision, RevisionDetails, StatusInfo};
+use crate::repo::LoreRepo;
+use anyhow::Result;
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
+use gk_cli::{CancelToken, CommandLog};
+use gk_core::session::OpProgress;
+use gk_core::{Load, Message, MessageKind};
+use gk_diff::FileDiff;
+use gk_status::watch;
+use parking_lot::{Condvar, Mutex, RwLock};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+const MAX_LOADS: usize = 3;
+
+/// Revisions loaded at first; "load more" goes on from there.
+pub const HISTORY_STEP: usize = 200;
+
+/// Shortest pause between two scans caused by file changes; on a large
+/// working copy it grows with the time a scan takes.
+const MIN_SCAN_PAUSE: Duration = Duration::from_millis(300);
+
+/// Late watcher events of an own operation are dropped this long.
+const OP_GRACE: Duration = Duration::from_millis(40);
+
+/// Which history the list shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HistoryQuery {
+    /// `None` = the current branch.
+    pub branch: Option<String>,
+    /// The server's copy of the branch, which may have newer revisions.
+    pub remote: bool,
+    pub limit: usize,
+}
+
+/// What the server says.
+#[derive(Debug, Clone, Default)]
+pub struct RemoteInfo {
+    /// `None` until the first answer.
+    pub status: Option<StatusInfo>,
+    pub branches: Vec<Branch>,
+    /// Locks of all branches.
+    pub locks: Vec<Lock>,
+    /// Id of the logged-in user, on servers with login.
+    pub me: Option<String>,
+    /// Display names of lock owners by id.
+    pub names: HashMap<String, String>,
+    /// Why there is no (current) answer.
+    pub error: Option<String>,
+    /// The server refuses until the user logs in.
+    pub login_needed: bool,
+}
+
+impl RemoteInfo {
+    pub fn online(&self) -> bool {
+        self.error.is_none() && self.status.as_ref().is_some_and(|s| s.remote_available)
+    }
+
+    /// The lock on `path` in `branch`, if any.
+    pub fn lock_of(&self, branch_id: &str, path: &str) -> Option<&Lock> {
+        self.locks
+            .iter()
+            .find(|l| l.branch_id == branch_id && l.covers(path))
+    }
+
+    pub fn is_mine(&self, l: &Lock) -> bool {
+        l.owner.is_some() && l.owner == self.me
+    }
+
+    /// Who holds a lock, for display.
+    pub fn owner_name<'a>(&'a self, l: &'a Lock) -> &'a str {
+        match &l.owner {
+            Some(o) => self.names.get(o).unwrap_or(o),
+            None => "unknown user",
+        }
+    }
+}
+
+/// Everything the UI renders, cheap to clone.
+#[derive(Clone, Default)]
+pub struct LoreSnapshot {
+    /// Local state (its remote fields are unset; see `remote`).
+    pub info: Arc<StatusInfo>,
+    pub files: Arc<Files>,
+    /// Bumps when files or the working revision change; part of diff keys.
+    pub files_gen: u64,
+    /// The first status has arrived.
+    pub loaded: bool,
+    /// `files` lists only what lore knew before; the scan still runs.
+    pub scanning: bool,
+    pub status_error: Option<String>,
+    pub branches: Arc<Vec<Branch>>,
+    pub history: Arc<Vec<Revision>>,
+    pub history_query: HistoryQuery,
+    pub history_loading: bool,
+    /// Older revisions exist.
+    pub history_more: bool,
+    pub history_error: Option<String>,
+    pub remote: Arc<RemoteInfo>,
+    pub remote_loading: bool,
+    pub op: Option<OpProgress>,
+    pub messages: Vec<Message>,
+    pub version: Option<String>,
+    pub version_warning: Option<String>,
+    /// Bumps on every change.
+    pub generation: u64,
+}
+
+impl LoreSnapshot {
+    /// Revisions to push and to bring in, by number. Only known when the
+    /// server answered; numbers differ after a merge, so this is a hint.
+    pub fn ahead_behind(&self) -> Option<(i64, i64)> {
+        let r = self
+            .remote
+            .status
+            .as_ref()
+            .filter(|_| self.remote.online())?;
+        if !r.remote_branch_exists || r.remote.is_none() {
+            return Some((self.info.local_number.max(self.info.number), 0));
+        }
+        let diff = self.info.number.max(self.info.local_number) - r.remote_number;
+        let ahead = if r.local_ahead { diff.max(1) } else { 0 };
+        let behind = if r.remote_ahead { (-diff).max(1) } else { 0 };
+        Some((ahead, behind))
+    }
+}
+
+/// A file whose diff is shown.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum LoreTarget {
+    /// Working copy against its revision.
+    Worktree { path: String },
+    /// What a revision did to a file.
+    Revision {
+        path: String,
+        /// Old path of a moved file.
+        from: Option<String>,
+        /// First parent; `None` for the first revision.
+        old: Option<String>,
+        new: String,
+        deleted: bool,
+    },
+}
+
+impl LoreTarget {
+    pub fn revision(d: &RevisionDetails, f: &crate::model::RevisionFile) -> Self {
+        LoreTarget::Revision {
+            path: f.path.clone(),
+            from: f.from.clone(),
+            old: d.revision.parents.first().cloned(),
+            new: d.revision.hash.clone(),
+            deleted: f.action == Action::Delete,
+        }
+    }
+
+    pub fn path(&self) -> &str {
+        match self {
+            LoreTarget::Worktree { path } | LoreTarget::Revision { path, .. } => path,
+        }
+    }
+}
+
+/// What to read again.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Refresh {
+    pub files: bool,
+    pub history: bool,
+    pub remote: bool,
+}
+
+impl Refresh {
+    pub const FILES: Self = Self {
+        files: true,
+        history: false,
+        remote: false,
+    };
+    pub const LOCAL: Self = Self {
+        files: true,
+        history: true,
+        remote: false,
+    };
+    pub const REMOTE: Self = Self {
+        files: false,
+        history: false,
+        remote: true,
+    };
+    pub const ALL: Self = Self {
+        files: true,
+        history: true,
+        remote: true,
+    };
+
+    fn merge(&mut self, o: Self) {
+        self.files |= o.files;
+        self.history |= o.history;
+        self.remote |= o.remote;
+    }
+}
+
+type OpFn =
+    Box<dyn FnOnce(&Lore, &CancelToken, &mut (dyn FnMut(&Event) + Send)) -> Result<String> + Send>;
+
+struct OpJob {
+    label: String,
+    /// `None` stops the thread.
+    run: Option<OpFn>,
+    refresh: Refresh,
+}
+
+struct Slot<K, V> {
+    key: Option<K>,
+    value: Option<Load<V>>,
+    ticket: u64,
+}
+
+impl<K, V> Default for Slot<K, V> {
+    fn default() -> Self {
+        Self {
+            key: None,
+            value: None,
+            ticket: 0,
+        }
+    }
+}
+
+struct Shared {
+    repo: LoreRepo,
+    lore: Lore,
+    snap: RwLock<LoreSnapshot>,
+    repaint: Box<dyn Fn() + Send + Sync>,
+    local_tx: Sender<Refresh>,
+    remote_tx: Sender<()>,
+    op_tx: Sender<OpJob>,
+    query: Mutex<HistoryQuery>,
+    /// Pause between automatic server checks; `None` = only on request.
+    remote_every: Mutex<Option<Duration>>,
+    diff: Mutex<Slot<(LoreTarget, u64, DiffOptions), FileDiff>>,
+    details: Mutex<Slot<String, RevisionDetails>>,
+    loads: Mutex<usize>,
+    load_done: Condvar,
+    watcher: Mutex<Option<watch::Watcher>>,
+    closed: AtomicBool,
+}
+
+impl Shared {
+    fn update(&self, f: impl FnOnce(&mut LoreSnapshot)) {
+        {
+            let mut s = self.snap.write();
+            f(&mut s);
+            s.generation += 1;
+        }
+        (self.repaint)();
+    }
+
+    fn closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
+    }
+
+    fn push_message(&self, kind: MessageKind, text: String) {
+        self.update(|s| {
+            s.messages.push(Message {
+                kind,
+                text,
+                at: Instant::now(),
+            })
+        });
+    }
+}
+
+/// Handle to an open Lore working copy; clone freely.
+#[derive(Clone)]
+pub struct LoreSession {
+    inner: Arc<Shared>,
+    _close: Arc<CloseGuard>,
+}
+
+/// Stops the threads when the last handle is dropped.
+struct CloseGuard(Arc<Shared>);
+
+impl Drop for CloseGuard {
+    fn drop(&mut self) {
+        let i = &self.0;
+        i.closed.store(true, Ordering::SeqCst);
+        i.watcher.lock().take();
+        let _ = i.local_tx.send(Refresh::default());
+        let _ = i.remote_tx.send(());
+        let _ = i.op_tx.send(OpJob {
+            label: String::new(),
+            run: None,
+            refresh: Refresh::default(),
+        });
+    }
+}
+
+fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .name(name.into())
+        .stack_size(1 << 20)
+        .spawn(f)
+        .expect("spawn thread");
+}
+
+impl LoreSession {
+    pub fn open(
+        repo: LoreRepo,
+        log: CommandLog,
+        remote_every: Option<Duration>,
+        repaint: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
+        let lore = Lore::new(&repo.root, log);
+        Self::open_with(repo, lore, remote_every, repaint)
+    }
+
+    /// With a prepared client (tests set their own store folders).
+    pub fn open_with(
+        repo: LoreRepo,
+        lore: Lore,
+        remote_every: Option<Duration>,
+        repaint: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
+        let (s, local_rx, remote_rx, op_rx) = Self::build(repo, lore, remote_every, repaint);
+        let i = s.inner.clone();
+        spawn("gk-lore-local", move || local_loop(&i, &local_rx));
+        let i = s.inner.clone();
+        spawn("gk-lore-remote", move || remote_loop(&i, &remote_rx));
+        let i = s.inner.clone();
+        spawn("gk-lore-ops", move || op_loop(&i, &op_rx));
+
+        let (ev_tx, ev_rx) = unbounded();
+        let root = &s.inner.repo.root;
+        match watch::watch(root, &root.join(".lore"), ev_tx) {
+            Ok(w) => {
+                *s.inner.watcher.lock() = Some(w);
+                let i = s.inner.clone();
+                spawn("gk-lore-events", move || {
+                    while let Ok(ev) = ev_rx.recv() {
+                        // Lore's own files say nothing about the user's.
+                        if !matches!(ev, watch::Event::GitDir(_)) {
+                            let _ = i.local_tx.send(Refresh::FILES);
+                        }
+                    }
+                });
+            }
+            Err(e) => s
+                .inner
+                .push_message(MessageKind::Error, format!("file watcher unavailable: {e}")),
+        }
+        s.refresh(Refresh::ALL);
+        s
+    }
+
+    /// A session without threads that shows `snap`, for UI tests.
+    pub fn fixed(repo: LoreRepo, snap: LoreSnapshot) -> Self {
+        let lore = Lore::new(&repo.root, CommandLog::default());
+        let (s, ..) = Self::build(repo, lore, None, || {});
+        *s.inner.snap.write() = snap;
+        s
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn build(
+        repo: LoreRepo,
+        lore: Lore,
+        remote_every: Option<Duration>,
+        repaint: impl Fn() + Send + Sync + 'static,
+    ) -> (Self, Receiver<Refresh>, Receiver<()>, Receiver<OpJob>) {
+        let (local_tx, local_rx) = unbounded();
+        let (remote_tx, remote_rx) = unbounded();
+        let (op_tx, op_rx) = unbounded();
+        let query = HistoryQuery {
+            limit: HISTORY_STEP,
+            ..Default::default()
+        };
+        let inner = Arc::new(Shared {
+            repo,
+            lore,
+            snap: RwLock::new(LoreSnapshot {
+                scanning: true,
+                history_loading: true,
+                remote_loading: true,
+                history_query: query.clone(),
+                ..Default::default()
+            }),
+            repaint: Box::new(repaint),
+            local_tx,
+            remote_tx,
+            op_tx,
+            query: Mutex::new(query),
+            remote_every: Mutex::new(remote_every),
+            diff: Mutex::default(),
+            details: Mutex::default(),
+            loads: Mutex::new(0),
+            load_done: Condvar::new(),
+            watcher: Mutex::new(None),
+            closed: AtomicBool::new(false),
+        });
+        let s = Self {
+            _close: Arc::new(CloseGuard(inner.clone())),
+            inner,
+        };
+        (s, local_rx, remote_rx, op_rx)
+    }
+
+    pub fn repo(&self) -> &LoreRepo {
+        &self.inner.repo
+    }
+
+    pub fn lore(&self) -> &Lore {
+        &self.inner.lore
+    }
+
+    pub fn snapshot(&self) -> LoreSnapshot {
+        self.inner.snap.read().clone()
+    }
+
+    pub fn set_remote_interval(&self, every: Option<Duration>) {
+        let mut cur = self.inner.remote_every.lock();
+        // The new pause counts from the next check.
+        *cur = every;
+    }
+
+    pub fn refresh(&self, r: Refresh) {
+        if r.files || r.history {
+            let _ = self.inner.local_tx.send(r);
+        }
+        if r.remote {
+            let _ = self.inner.remote_tx.send(());
+        }
+    }
+
+    /// Shows another branch's history, or more of it.
+    pub fn set_history(&self, q: HistoryQuery) {
+        {
+            let mut cur = self.inner.query.lock();
+            if *cur == q {
+                return;
+            }
+            *cur = q.clone();
+        }
+        self.inner.update(|s| {
+            // Other revisions: don't show the old ones under the new name.
+            if s.history_query.branch != q.branch || s.history_query.remote != q.remote {
+                s.history = Arc::default();
+                s.history_more = false;
+            }
+            s.history_query = q;
+            s.history_loading = true;
+        });
+        let _ = self.inner.local_tx.send(Refresh {
+            history: true,
+            ..Default::default()
+        });
+    }
+
+    pub fn dismiss_messages(&self) {
+        self.inner.update(|s| s.messages.clear());
+    }
+
+    pub fn push_message(&self, kind: MessageKind, text: impl Into<String>) {
+        self.inner.push_message(kind, text.into());
+    }
+
+    /// Queues a write operation; `refresh` follows it. The returned text is
+    /// shown to the user when it is not empty.
+    pub fn run_op(
+        &self,
+        label: impl Into<String>,
+        refresh: Refresh,
+        f: impl FnOnce(&Lore, &CancelToken, &mut (dyn FnMut(&Event) + Send)) -> Result<String>
+        + Send
+        + 'static,
+    ) {
+        let _ = self.inner.op_tx.send(OpJob {
+            label: label.into(),
+            run: Some(Box::new(f)),
+            refresh,
+        });
+    }
+
+    pub fn cancel_op(&self) {
+        if let Some(op) = &self.inner.snap.read().op {
+            op.cancel.cancel();
+        }
+    }
+
+    /// Diff of a file. `files_gen` makes working copy diffs load again when
+    /// files changed.
+    pub fn diff(&self, target: &LoreTarget, files_gen: u64, o: DiffOptions) -> Load<FileDiff> {
+        let generation = match target {
+            LoreTarget::Worktree { .. } => files_gen,
+            LoreTarget::Revision { .. } => 0,
+        };
+        let t = target.clone();
+        load(
+            &self.inner,
+            |s| &s.diff,
+            (target.clone(), generation, o),
+            move |lore| load_diff(lore, &t, o),
+        )
+    }
+
+    pub fn revision_details(&self, hash: &str) -> Load<RevisionDetails> {
+        let h = hash.to_string();
+        load(
+            &self.inner,
+            |s| &s.details,
+            hash.to_string(),
+            move |lore| lore.revision_details(&h),
+        )
+    }
+}
+
+fn load_diff(lore: &Lore, t: &LoreTarget, o: DiffOptions) -> Result<FileDiff> {
+    match t {
+        LoreTarget::Worktree { path } => lore.diff(path, None, o),
+        LoreTarget::Revision {
+            path,
+            from: None,
+            old: Some(old),
+            new,
+            ..
+        } => lore.diff(path, Some((old, new)), o),
+        // The first revision has nothing lore could compare with, and a
+        // moved file is a new one to `lore diff`: compare the contents here.
+        LoreTarget::Revision {
+            path,
+            from,
+            old,
+            new,
+            deleted,
+        } => {
+            let before = match (from, old) {
+                (Some(f), Some(old)) => lore.file_at(f, old)?,
+                _ => Vec::new(),
+            };
+            let after = if *deleted {
+                Vec::new()
+            } else {
+                lore.file_at(path, new)?
+            };
+            Ok(gk_diff::diff(
+                &before,
+                &after,
+                gk_diff::Options {
+                    context: o.context,
+                    ignore_whitespace: o.ignore_whitespace,
+                },
+            ))
+        }
+    }
+}
+
+/// The value for `key`, started in the background when the slot holds
+/// another one. A worktree diff that is only outdated stays visible until
+/// the new one is there: the caller keeps the last `Ready` it got.
+fn load<K, V>(
+    inner: &Arc<Shared>,
+    slot: fn(&Shared) -> &Mutex<Slot<K, V>>,
+    key: K,
+    f: impl FnOnce(&Lore) -> Result<V> + Send + 'static,
+) -> Load<V>
+where
+    K: PartialEq + Send + 'static,
+    V: Send + Sync + 'static,
+{
+    let ticket = {
+        let mut s = slot(inner).lock();
+        if s.key.as_ref() == Some(&key)
+            && let Some(v) = &s.value
+        {
+            return v.clone();
+        }
+        s.key = Some(key);
+        s.value = Some(Load::Loading);
+        s.ticket += 1;
+        s.ticket
+    };
+    let i = inner.clone();
+    spawn("gk-lore-load", move || {
+        {
+            let mut n = i.loads.lock();
+            while *n >= MAX_LOADS {
+                i.load_done.wait(&mut n);
+            }
+            *n += 1;
+        }
+        let current = |i: &Shared| !i.closed() && slot(i).lock().ticket == ticket;
+        if current(&i) {
+            let v = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&i.lore))) {
+                Ok(Ok(v)) => Load::Ready(Arc::new(v)),
+                Ok(Err(e)) => Load::Failed(format!("{e:#}")),
+                Err(_) => Load::Failed("internal error while loading".into()),
+            };
+            let mut s = slot(&i).lock();
+            if s.ticket == ticket {
+                s.value = Some(v);
+                drop(s);
+                (i.repaint)();
+            }
+        }
+        *i.loads.lock() -= 1;
+        i.load_done.notify_one();
+    });
+    Load::Loading
+}
+
+fn local_loop(i: &Shared, rx: &Receiver<Refresh>) {
+    match i.lore.version() {
+        Ok(v) => i.update(|s| {
+            s.version_warning = v.warning();
+            s.version = Some(v.text);
+        }),
+        Err(e) => {
+            // Nothing works without the executable: say so once, clearly.
+            let text = format!("{e:#}");
+            i.update(|s| {
+                s.status_error = Some(text);
+                s.scanning = false;
+                s.history_loading = false;
+                s.remote_loading = false;
+            });
+        }
+    }
+    // What lore already knows appears at once; the scan of a large working
+    // copy follows.
+    if !i.closed()
+        && let Ok((info, files)) = i.lore.status(false)
+    {
+        publish_status(i, info, files, true);
+    }
+    let mut next_scan = Instant::now();
+    let mut shown: Option<(HistoryQuery, Option<String>)> = None;
+    while let Ok(mut r) = rx.recv() {
+        // Coalesce, and give a large working copy a rest between scans.
+        loop {
+            let left = next_scan.saturating_duration_since(Instant::now());
+            let wait = if r.files && !r.history {
+                left
+            } else {
+                Duration::ZERO
+            };
+            match rx.recv_timeout(wait) {
+                Ok(more) => r.merge(more),
+                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+            if i.closed() {
+                return;
+            }
+        }
+        if i.closed() {
+            return;
+        }
+        if r.files {
+            i.update(|s| s.scanning = true);
+            let started = Instant::now();
+            match i.lore.status(true) {
+                Ok((info, files)) => publish_status(i, info, files, false),
+                Err(e) => i.update(|s| {
+                    s.status_error = Some(format!("{e:#}"));
+                    s.scanning = false;
+                }),
+            }
+            next_scan = Instant::now() + MIN_SCAN_PAUSE.max(started.elapsed() * 4);
+        }
+        if r.history && i.snap.read().loaded {
+            // Best effort: the list stays as it is when this fails.
+            if let Ok(b) = i.lore.branches(false) {
+                i.update(|s| s.branches = Arc::new(b));
+            }
+        }
+        // A file change moves no branch; an operation outside may have.
+        let q = i.query.lock().clone();
+        let head = i.snap.read().info.revision.clone();
+        if r.history
+            || shown
+                .as_ref()
+                .is_some_and(|(sq, sh)| *sq != q || *sh != head)
+        {
+            load_history(i, &q);
+            shown = Some((q, head));
+        }
+    }
+}
+
+fn publish_status(i: &Shared, info: StatusInfo, files: Files, scanning: bool) {
+    i.update(|s| {
+        // The scan also runs when a file's time changed; keep the
+        // generation (and with it the open diff) when nothing else did.
+        // Contents may differ with equal sizes, so changed files count.
+        if !s.loaded || *s.files != files || !files.is_clean() || s.info.revision != info.revision {
+            s.files_gen += 1;
+        }
+        s.files = Arc::new(files);
+        s.info = Arc::new(info);
+        s.loaded = true;
+        s.scanning = scanning;
+        s.status_error = None;
+    });
+}
+
+fn load_history(i: &Shared, q: &HistoryQuery) {
+    i.update(|s| s.history_loading = true);
+    let r = i.lore.history(q.branch.as_deref(), q.remote, q.limit);
+    // The user picked another branch meanwhile; its request is queued.
+    if *i.query.lock() != *q {
+        return;
+    }
+    i.update(|s| {
+        s.history_loading = false;
+        match r {
+            Ok(h) => {
+                s.history_more = h.len() >= q.limit;
+                s.history = Arc::new(h);
+                s.history_error = None;
+            }
+            Err(e) => s.history_error = Some(format!("{e:#}")),
+        }
+    });
+}
+
+fn remote_loop(i: &Shared, rx: &Receiver<()>) {
+    loop {
+        let every = *i.remote_every.lock();
+        let _ = match every {
+            Some(d) => match rx.recv_timeout(d) {
+                Err(RecvTimeoutError::Disconnected) => return,
+                _ => Ok(()),
+            },
+            None => rx.recv(),
+        };
+        while rx.try_recv().is_ok() {}
+        if i.closed() {
+            return;
+        }
+        i.update(|s| s.remote_loading = true);
+        let info = load_remote(&i.lore, &i.snap.read().remote.clone());
+        i.update(|s| {
+            s.remote = Arc::new(info);
+            s.remote_loading = false;
+        });
+    }
+}
+
+/// Asks the server. Whatever cannot be read now keeps its last value, so a
+/// short outage does not empty the lists; `error` tells they are old.
+fn load_remote(lore: &Lore, old: &RemoteInfo) -> RemoteInfo {
+    let mut new = RemoteInfo {
+        error: None,
+        login_needed: false,
+        ..old.clone()
+    };
+    match lore.remote_status() {
+        Ok(s) => {
+            if s.remote_unauthenticated || (s.remote_available && !s.remote_authorized) {
+                new.login_needed = true;
+                new.error = Some("Not logged in to the Lore server".into());
+            } else if !s.remote_available {
+                new.error = Some("The Lore server cannot be reached".into());
+            }
+            new.status = Some(s);
+        }
+        Err(e) => {
+            new.login_needed = e
+                .downcast_ref::<LoreError>()
+                .is_some_and(LoreError::needs_login);
+            new.error = Some(format!("{e:#}"));
+        }
+    }
+    if new.error.is_some() {
+        return new;
+    }
+    if let Ok(b) = lore.branches(true) {
+        new.branches = b;
+    }
+    match lore.locks() {
+        Ok(l) => {
+            let mut ids: Vec<String> = l.iter().filter_map(|l| l.owner.clone()).collect();
+            ids.sort();
+            ids.dedup();
+            // Only servers with login name owners; elsewhere there is nobody
+            // to ask about.
+            if !ids.is_empty() {
+                new.me = lore.whoami().or(new.me);
+                ids.retain(|i| !new.names.contains_key(i));
+                new.names.extend(lore.names(&ids));
+            }
+            new.locks = l;
+        }
+        Err(e) => new.error = Some(format!("Cannot read locks: {e:#}")),
+    }
+    new
+}
+
+fn op_loop(i: &Shared, rx: &Receiver<OpJob>) {
+    while let Ok(job) = rx.recv() {
+        let Some(run) = job.run else { return };
+        if i.closed() {
+            return;
+        }
+        let cancel = CancelToken::new();
+        i.update(|s| {
+            s.op = Some(OpProgress {
+                label: job.label.clone(),
+                last_line: String::new(),
+                started: Instant::now(),
+                cancel: cancel.clone(),
+            })
+        });
+        if let Some(w) = &*i.watcher.lock() {
+            w.pause();
+        }
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run(&i.lore, &cancel, &mut |e: &Event| {
+                if let Some(t) = event::progress_text(e) {
+                    i.update(|s| {
+                        if let Some(op) = &mut s.op {
+                            op.last_line = t;
+                        }
+                    });
+                }
+            })
+        }))
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("internal error")));
+        if let Some(w) = &*i.watcher.lock() {
+            w.resume_discarding(OP_GRACE);
+        }
+        let message = match result {
+            Ok(t) if t.is_empty() => None,
+            Ok(t) => Some((MessageKind::Info, t)),
+            Err(_) if cancel.is_cancelled() => {
+                Some((MessageKind::Info, format!("{} was cancelled", job.label)))
+            }
+            Err(e) => Some((MessageKind::Error, format!("{} failed: {e:#}", job.label))),
+        };
+        i.update(|s| {
+            s.op = None;
+            if let Some((kind, text)) = message {
+                s.messages.push(Message {
+                    kind,
+                    text,
+                    at: Instant::now(),
+                });
+            }
+        });
+        std::thread::sleep(OP_GRACE);
+        let r = job.refresh;
+        if r.files || r.history {
+            let _ = i.local_tx.send(r);
+        }
+        if r.remote {
+            let _ = i.remote_tx.send(());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ahead_and_behind() {
+        let snap = |number, remote_number, la, ra, exists| LoreSnapshot {
+            info: Arc::new(StatusInfo {
+                number,
+                local_number: number,
+                ..Default::default()
+            }),
+            remote: Arc::new(RemoteInfo {
+                status: Some(StatusInfo {
+                    remote: Some("r".into()),
+                    remote_number,
+                    local_ahead: la,
+                    remote_ahead: ra,
+                    remote_available: true,
+                    remote_branch_exists: exists,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(snap(5, 5, false, false, true).ahead_behind(), Some((0, 0)));
+        assert_eq!(snap(7, 5, true, false, true).ahead_behind(), Some((2, 0)));
+        assert_eq!(snap(5, 8, false, true, true).ahead_behind(), Some((0, 3)));
+        assert_eq!(snap(3, 3, true, true, true).ahead_behind(), Some((1, 1)));
+        assert_eq!(snap(3, 0, false, false, false).ahead_behind(), Some((3, 0)));
+        assert_eq!(LoreSnapshot::default().ahead_behind(), None);
+    }
+
+    #[test]
+    fn lock_owners() {
+        let lock = |path: &str, owner: Option<&str>, branch: &str| Lock {
+            path: path.into(),
+            owner: owner.map(Into::into),
+            branch_id: branch.into(),
+            locked_ms: 1,
+        };
+        let r = RemoteInfo {
+            locks: vec![
+                lock("art", Some("u1"), "main"),
+                lock("b.txt", Some("u2"), "main"),
+                lock("c.txt", None, "main"),
+                lock("d.txt", Some("u2"), "other"),
+            ],
+            me: Some("u1".into()),
+            names: [("u2".to_string(), "Bob".to_string())].into(),
+            ..Default::default()
+        };
+        let of = |p: &str| r.lock_of("main", p);
+        assert!(r.is_mine(of("art/x.png").unwrap()));
+        assert_eq!(r.owner_name(of("b.txt").unwrap()), "Bob");
+        assert!(!r.is_mine(of("c.txt").unwrap()));
+        assert_eq!(r.owner_name(of("c.txt").unwrap()), "unknown user");
+        assert!(of("d.txt").is_none());
+    }
+}

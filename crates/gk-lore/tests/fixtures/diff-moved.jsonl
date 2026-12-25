@@ -1,0 +1,2 @@
+{"tagName":"fileDiff","data":{"path":"docs/renamed.txt","patch":"--- /dev/null\n+++ docs/renamed.txt\n@@ -0,0 +1 @@\n+old\n","action":"add"}}
+{"tagName":"complete","data":{"status":0,"error":{"errorCode":0,"message":"","traceLocations":[]}}}

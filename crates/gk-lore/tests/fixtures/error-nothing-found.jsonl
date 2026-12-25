@@ -1,0 +1,4 @@
+{"tagName":"fileStageBegin","data":{"pathCount":1}}
+{"tagName":"fileStageProgress","data":{"count":{"directoryModifyCount":0,"directoryAddCount":0,"directoryDeleteCount":0,"directoryMoveCount":0,"fileModifyCount":0,"fileAddCount":0,"fileDeleteCount":0,"fileMoveCount":0,"totalCount":0}}}
+{"tagName":"log","data":{"level":"error","category":0,"timestamp":1798229396535,"location":"lore_revision::relay","message":"Invalid path nope.txt\n  at lore-revision\\src\\stage.rs:939:28"}}
+{"tagName":"complete","data":{"status":-1,"error":{"errorCode":-1,"message":"Invalid path nope.txt","traceLocations":[{"file":"lore-revision\\src\\stage.rs","line":939,"column":28,"context":""}]}}}

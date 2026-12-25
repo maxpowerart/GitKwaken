@@ -1,0 +1,2 @@
+{"tagName":"fileDiff","data":{"path":"assets/hero.bin","patch":"--- assets/hero.bin@1\n+++ assets/hero.bin\n@@ -1 +1 @@\n-a\u0000b\u0001c\n\\ No newline at end of file\n+x\u0000y\n\\ No newline at end of file\n","action":"keep"}}
+{"tagName":"complete","data":{"status":0,"error":{"errorCode":0,"message":"","traceLocations":[]}}}

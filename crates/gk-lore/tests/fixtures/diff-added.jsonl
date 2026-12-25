@@ -1,0 +1,2 @@
+{"tagName":"fileDiff","data":{"path":"new dir/file ü.txt","patch":"--- /dev/null\n+++ new dir/file ü.txt\n@@ -0,0 +1 @@\n+n\n","action":"add"}}
+{"tagName":"complete","data":{"status":0,"error":{"errorCode":0,"message":"","traceLocations":[]}}}
