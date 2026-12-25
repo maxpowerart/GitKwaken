@@ -575,3 +575,87 @@ fn withdrawn_releases_are_marked() {
     assert!(!list[1].withdrawn);
     assert_eq!(list[1].reason, "");
 }
+
+#[test]
+fn tool_install_is_verified_and_complete_or_absent() {
+    let zip = make_zip(&[
+        ("tool-1/tool.exe", b"program"),
+        ("tool-1/LICENSE.txt", b"licence"),
+        ("tool-1/other.txt", b"-"),
+    ]);
+    let tgz = make_tgz(&[("tool.exe", b"program"), ("LICENSE.txt", b"licence")]);
+    let cut = zip[..zip.len() / 2].to_vec();
+    let (zip_sha, tgz_sha, cut_sha) = (sha_hex(&zip), sha_hex(&tgz), sha_hex(&cut));
+    let url = serve(HashMap::from([
+        ("/t.zip", zip),
+        ("/t.tar.gz", tgz),
+        ("/cut.zip", cut),
+    ]));
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("tools").join("tool-1");
+    let files = ["tool.exe", "LICENSE.txt"];
+    let run = |name: &str, sha: &str, files: &[&str], cancelled: &dyn Fn() -> bool| {
+        let asset = Asset {
+            url: format!("{url}/{name}"),
+            sha256: sha.into(),
+        };
+        let r = install_files(&asset, files, &dest, |_, _| {}, cancelled);
+        // Whatever happened, nothing half-done stays behind.
+        for e in fs::read_dir(dest.parent().unwrap()).unwrap() {
+            assert_eq!(e.unwrap().path(), dest);
+        }
+        r.map_err(|e| format!("{e:#}"))
+    };
+    let go = || false;
+
+    let e = run("t.zip", &"0".repeat(64), &files, &go).unwrap_err();
+    assert!(e.contains("SHA-256 mismatch"), "{e}");
+    // A truncated archive has another hash; one that is damaged but expected
+    // does not unpack.
+    let e = run("cut.zip", &zip_sha, &files, &go).unwrap_err();
+    assert!(e.contains("SHA-256 mismatch"), "{e}");
+    let e = run("cut.zip", &cut_sha, &files, &go).unwrap_err();
+    assert!(e.contains("invalid release zip"), "{e}");
+    let e = run("t.zip", &zip_sha, &["tool.exe", "gone.txt"], &go).unwrap_err();
+    assert!(e.contains("gone.txt not found"), "{e}");
+    let e = run("t.zip", &zip_sha, &files, &|| true).unwrap_err();
+    assert_eq!(e, "cancelled");
+    assert!(run("missing.zip", &zip_sha, &files, &go).is_err());
+    assert!(!dest.exists());
+
+    for (name, sha) in [("t.zip", &zip_sha), ("t.tar.gz", &tgz_sha)] {
+        run(name, sha, &files, &go).unwrap();
+        assert_eq!(fs::read(dest.join("tool.exe")).unwrap(), b"program");
+        assert_eq!(fs::read(dest.join("LICENSE.txt")).unwrap(), b"licence");
+        assert_eq!(fs::read_dir(&dest).unwrap().count(), 2);
+    }
+    // A failed run leaves the installed one alone.
+    run("t.zip", &"0".repeat(64), &files, &go).unwrap_err();
+    assert!(dest.join("tool.exe").is_file());
+}
+
+#[test]
+fn download_cut_off_by_the_server() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/t.zip", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let (mut s, _) = listener.accept().unwrap();
+        let mut line = String::new();
+        let mut r = BufReader::new(s.try_clone().unwrap());
+        while r.read_line(&mut line).unwrap() > 2 {
+            line.clear();
+        }
+        s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nonly this")
+            .unwrap();
+    });
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("tool");
+    let asset = Asset {
+        url,
+        sha256: "0".repeat(64),
+    };
+    let e = install_files(&asset, &["tool.exe"], &dest, |_, _| {}, &|| false).unwrap_err();
+    let e = format!("{e:#}");
+    assert!(e.contains("interrupted") || e.contains("truncated"), "{e}");
+    assert!(!dest.exists());
+}
