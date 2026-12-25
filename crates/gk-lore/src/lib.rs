@@ -19,7 +19,8 @@ pub mod session;
 pub use client::{Lore, LoreError, Side};
 pub use event::Event;
 pub use model::{
-    Action, Branch, FileEntry, Files, Lock, Revision, RevisionDetails, RevisionFile, StatusInfo,
+    Action, Branch, FileEntry, Files, GitOrigin, Lock, Revision, RevisionDetails, RevisionFile,
+    StatusInfo,
 };
 pub use repo::{LoreRepo, find_lore_dir, is_lore_url, wants_lore};
 pub use session::{LoreSession, LoreSnapshot, LoreTarget, Refresh, RemoteInfo};

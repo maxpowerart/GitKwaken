@@ -52,6 +52,15 @@ pub fn short_id(id: &str) -> &str {
     id.get(..8).unwrap_or(id)
 }
 
+/// Like [`format_time`] for a time given in milliseconds without the offset
+/// it was made at (Lore): shown in this computer's time zone.
+pub fn format_local_ms(ms: i64, relative: bool) -> String {
+    let offset = jiff::Timestamp::from_millisecond(ms)
+        .map(|t| jiff::tz::TimeZone::system().to_offset(t).seconds())
+        .unwrap_or(0);
+    format_time(ms.div_euclid(1000), offset, relative)
+}
+
 /// Small rounded label, as used for branch/tag decorations.
 pub fn chip(ui: &mut Ui, text: &str, color: Color32, bold: bool) -> egui::Response {
     let (color, ink) = crate::views::history::table::chip_colors(color);

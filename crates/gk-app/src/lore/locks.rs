@@ -172,7 +172,7 @@ pub fn show(ui: &mut Ui, tab: &mut LoreTab, snap: &LoreSnapshot, shared: &mut Sh
             file.min.x += side + 6.0;
             table::cell_text(f.painter, file, l.path.clone(), &s.font, s.text);
             if l.locked_ms > 0 {
-                let date = crate::util::format_time(l.locked_ms / 1000, 0, relative);
+                let date = crate::util::format_local_ms(l.locked_ms, relative);
                 table::cell_text(f.painter, cell(c.date), date, &s.font, s.muted);
             }
             let owner = if mine { "You" } else { r.owner_name(l) };

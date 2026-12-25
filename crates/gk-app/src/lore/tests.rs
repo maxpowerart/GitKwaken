@@ -47,6 +47,11 @@ pub fn sample_snapshot() -> LoreSnapshot {
             message: format!("Change {n}\n\nWhy it was made."),
             author: if n % 2 == 0 { "u-ann" } else { "u-bob" }.into(),
             time_ms: 1_700_000_000_000 + n * 86_400_000,
+            git: (n == 30).then(|| gk_lore::GitOrigin {
+                commit: hash(n)[..40].into(),
+                author: "Cleo".into(),
+                time_ms: Some(1_600_000_000_000),
+            }),
         })
         .collect();
     let info = StatusInfo {

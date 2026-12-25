@@ -206,11 +206,62 @@ pub struct Revision {
     pub message: String,
     /// Empty when the revision records none (no login and no identity).
     pub author: String,
-    /// Milliseconds since the epoch.
+    /// When Lore recorded it, in milliseconds since the epoch.
     pub time_ms: i64,
+    /// What an import from git noted down (custom metadata `git-*`).
+    pub git: Option<GitOrigin>,
+}
+
+/// The git commit a revision was imported from. Lore cannot set the time of
+/// a revision, so imports keep the original facts in its metadata.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct GitOrigin {
+    pub commit: String,
+    pub author: String,
+    pub time_ms: Option<i64>,
+}
+
+/// Reads a `git-date`: the importer chooses the format, so this takes seconds
+/// or milliseconds since the epoch and everything git itself writes.
+fn git_date_ms(v: &serde_json::Value) -> Option<i64> {
+    // Seconds stay below this until the year 5138.
+    let epoch = |n: i64| {
+        if n.abs() < 100_000_000_000 {
+            n * 1000
+        } else {
+            n
+        }
+    };
+    let data = v.get("data")?;
+    if let Some(n) = data.as_i64() {
+        return Some(epoch(n));
+    }
+    let s = data.as_str()?.trim();
+    // "1614823567" and git's raw "1614823567 +0300".
+    if let Some(n) = s.split(' ').next().and_then(|n| n.parse().ok()) {
+        return Some(epoch(n));
+    }
+    let t = s
+        .parse::<jiff::Timestamp>()
+        .ok()
+        .or_else(|| Some(jiff::fmt::rfc2822::parse(s).ok()?.timestamp()))
+        .or_else(|| {
+            ["%Y-%m-%d %H:%M:%S %z", "%a %b %d %H:%M:%S %Y %z"]
+                .iter()
+                .find_map(|f| jiff::Timestamp::strptime(f, s).ok())
+        })?;
+    Some(t.as_millisecond())
 }
 
 impl Revision {
+    /// The date to show: of the original commit for imported history.
+    pub fn date_ms(&self) -> i64 {
+        self.git
+            .as_ref()
+            .and_then(|g| g.time_ms)
+            .unwrap_or(self.time_ms)
+    }
+
     pub fn is_merge(&self) -> bool {
         self.parents.len() > 1
     }
@@ -253,6 +304,13 @@ impl Revision {
                         "committed-by" if r.author.is_empty() => {
                             r.author = str_of(v, "data").into()
                         }
+                        "git-commit" => {
+                            r.git.get_or_insert_default().commit = str_of(v, "data").into()
+                        }
+                        "git-author" => {
+                            r.git.get_or_insert_default().author = str_of(v, "data").into()
+                        }
+                        "git-date" => r.git.get_or_insert_default().time_ms = git_date_ms(v),
                         _ => {}
                     }
                 }

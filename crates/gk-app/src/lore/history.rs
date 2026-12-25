@@ -17,6 +17,8 @@ use gk_lore::{LoreSnapshot, LoreTarget, Revision, RevisionDetails};
 pub struct HistoryState {
     /// Hash of the selected revision.
     pub selected: Option<String>,
+    /// The newest revision last frame.
+    newest: Option<String>,
     file: Option<String>,
     filter: String,
     cols: table::Columns,
@@ -37,6 +39,9 @@ fn matching(history: &[Revision], filter: &str) -> Vec<usize> {
                 f.is_empty()
                     || r.message.to_lowercase().contains(&f)
                     || r.author.to_lowercase().contains(&f)
+                    || r.git.as_ref().is_some_and(|g| {
+                        g.author.to_lowercase().contains(&f) || g.commit.starts_with(&f)
+                    })
                     || r.hash.starts_with(&f)
                     || r.number.to_string() == f
             }
@@ -80,7 +85,11 @@ pub fn show(ui: &mut Ui, tab: &mut LoreTab, snap: &LoreSnapshot, shared: &mut Sh
         .selected
         .as_ref()
         .is_some_and(|s| snap.history.iter().any(|r| &r.hash == s));
-    if !known && !snap.history_loading {
+    // The newest one stays selected when a commit or sync brings a newer one.
+    let newest = snap.history.first().map(|r| r.hash.clone());
+    let follow = st.newest != newest && st.selected == st.newest;
+    st.newest = newest;
+    if (!known || follow) && !snap.history_loading {
         st.selected = rows.first().map(|&i| snap.history[i].hash.clone());
     }
 
@@ -278,7 +287,7 @@ fn revisions(
                 let bold = text.translate(vec2(0.5, 0.0));
                 table::cell_text(p, bold, summary.into(), &s.font, s.text);
             }
-            let date = crate::util::format_time(r.time_ms / 1000, 0, relative);
+            let date = crate::util::format_local_ms(r.date_ms(), relative);
             table::cell_text(p, cell(c.date), date, &s.font, s.muted);
             table::cell_text(p, cell(c.author), author(snap, r).into(), &s.font, s.text);
             let short = crate::util::short_id(&r.hash).to_string();
@@ -435,14 +444,29 @@ fn header(ui: &mut Ui, snap: &LoreSnapshot, shared: &Shared, d: &RevisionDetails
                 a => a,
             });
             ui.end_row();
-            ui.label(RichText::new("Date:").color(muted));
-            let secs = r.time_ms / 1000;
-            ui.label(format!(
-                "{} UTC ({})",
-                crate::util::format_time(secs, 0, false),
-                crate::util::relative(secs)
-            ));
-            ui.end_row();
+            let date = |ui: &mut Ui, label: &str, ms: i64| {
+                ui.label(RichText::new(label).color(muted));
+                ui.label(format!(
+                    "{} ({})",
+                    crate::util::format_local_ms(ms, false),
+                    crate::util::relative(ms.div_euclid(1000))
+                ));
+                ui.end_row();
+            };
+            date(ui, "Date:", r.date_ms());
+            if let Some(g) = &r.git {
+                // The date above is the original one.
+                if g.time_ms.is_some() {
+                    date(ui, "Added to Lore:", r.time_ms);
+                }
+                for (label, text) in [("Git author:", &g.author), ("Git commit:", &g.commit)] {
+                    if !text.is_empty() {
+                        ui.label(RichText::new(label).color(muted));
+                        ui.add(egui::Label::new(text).selectable(true).truncate());
+                        ui.end_row();
+                    }
+                }
+            }
         });
 }
 

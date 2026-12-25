@@ -281,16 +281,8 @@ impl CloneRepo {
         }
     }
 
-    /// Fields that only apply to a Lore server.
-    fn lore_fields(&mut self, ui: &mut egui::Ui, shared: &Shared) {
-        ui.horizontal(|ui| {
-            ui.label("Commit as:");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.identity)
-                    .desired_width(260.0)
-                    .hint_text("name <mail>, for a server without login"),
-            );
-        });
+    /// The login to a Lore server.
+    fn lore_login(&mut self, ui: &mut egui::Ui, shared: &Shared) {
         let busy = self.login.as_ref().is_some_and(|l| l.done.is_none());
         ui.horizontal(|ui| {
             if busy {
@@ -460,9 +452,18 @@ impl AppDialog for CloneRepo {
                                 .hint_text("default"),
                         );
                         ui.end_row();
+                        if lore {
+                            ui.label("Commit as:");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.identity)
+                                    .desired_width(420.0)
+                                    .hint_text("name <mail>, for a server without login"),
+                            );
+                            ui.end_row();
+                        }
                     });
                 if lore {
-                    self.lore_fields(ui, shared);
+                    self.lore_login(ui, shared);
                 } else {
                     egui::CollapsingHeader::new("Advanced options")
                         .default_open(self.shallow || self.partial || self.sparse)

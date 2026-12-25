@@ -254,12 +254,27 @@ fn client_against_a_server() {
         "one\ntwo\nthree\n"
     );
 
-    // Commit with a message that looks like an option, then push.
+    // Ignored files are reported by lore, but are no changes.
+    w(&alice, ".loreignore", "*.obj\n.loreignore\n");
+    w(&alice, "main.obj", "ignored");
+    assert_eq!(
+        kinds(&alice.status(true).unwrap().1.unstaged),
+        [("-new ü.txt".to_string(), Kind::Untracked)]
+    );
+
+    // Commit with a message that looks like an option, then push. The date of
+    // an import from git is read back.
     alice.stage(&list(&["-new ü.txt"]), &c, no).unwrap();
+    let meta = ["git-date", "2021-03-04T05:06:07+03:00"];
+    alice
+        .run(&["revision", "metadata", "set", meta[0], meta[1]], &c, no)
+        .unwrap();
     let n = alice.commit("-m \"quoted\"\n\nbody ü", &c, no).unwrap();
     assert_eq!(n, Some(2));
     let h = alice.history(None, false, 10).unwrap();
     assert_eq!(h.iter().map(|r| r.number).collect::<Vec<_>>(), [2, 1]);
+    assert_eq!(h[0].date_ms(), 1_614_823_567_000);
+    assert_eq!(h[1].date_ms(), h[1].time_ms);
     assert_eq!(h[0].message, "-m \"quoted\"\n\nbody ü");
     assert_eq!(h[0].author, "alice@example.com");
     assert!(alice.remote_status().unwrap().local_ahead);

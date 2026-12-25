@@ -48,20 +48,13 @@ pub fn commit(session: &LoreSession, cb: &mut CommitBox) {
     session.run_op("Commit", Refresh::ALL, move |l, c, e| {
         let r = l.commit(&message, c, e);
         *done.lock() = Some(r.is_ok());
-        let number = r?;
+        r?;
         if push {
             l.push(c, e)
                 .map_err(|e| e.context("the commit was created, but pushing it failed"))?;
         }
-        let verb = if push {
-            "Committed and pushed"
-        } else {
-            "Committed"
-        };
-        Ok(match number {
-            Some(n) => format!("{verb} revision #{n}"),
-            None => verb.into(),
-        })
+        // The status bar and the history show the new revision.
+        Ok(String::new())
     });
 }
 

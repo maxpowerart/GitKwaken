@@ -1,0 +1,16 @@
+{"tagName":"revisionInfo","data":{"repository":"01a2aefb54bd7422a99361c2d429c0db","revision":"c56dc1b89b15b7dcfc0c740714629ef64359089230c43fb3fde4a511537c5e24","revisionNumber":1,"parent":["0000000000000000000000000000000000000000000000000000000000000000","0000000000000000000000000000000000000000000000000000000000000000"]}}
+{"tagName":"metadata","data":{"key":"git-commit","value":{"tagName":"string","data":"0123456789abcdef0123456789abcdef01234567"}}}
+{"tagName":"metadata","data":{"key":"git-date","value":{"tagName":"string","data":"2021-03-04T05:06:07+03:00"}}}
+{"tagName":"metadata","data":{"key":"git-author","value":{"tagName":"string","data":"Carol <carol@example.com>"}}}
+{"tagName":"metadata","data":{"key":"branch","value":{"tagName":"context","data":"e726318bbc3fd75ac8733a7e030cc35b"}}}
+{"tagName":"metadata","data":{"key":"timestamp","value":{"tagName":"numeric","data":1798232037507}}}
+{"tagName":"metadata","data":{"key":"message","value":{"tagName":"string","data":"Imported change"}}}
+{"tagName":"metadata","data":{"key":"created-by","value":{"tagName":"string","data":"alice@example.com"}}}
+{"tagName":"metadata","data":{"key":"committed-by","value":{"tagName":"string","data":"alice@example.com"}}}
+{"tagName":"revisionInfoDelta","data":{"path":"pack","size":1,"action":"add","flagModify":false,"flagMerged":false,"flagFile":false,"fromPath":""}}
+{"tagName":"revisionInfoDelta","data":{"path":"pack/deep","size":0,"action":"add","flagModify":false,"flagMerged":false,"flagFile":false,"fromPath":""}}
+{"tagName":"revisionInfoDelta","data":{"path":"pack/deep/b.txt","size":0,"action":"add","flagModify":false,"flagMerged":false,"flagFile":true,"fromPath":""}}
+{"tagName":"revisionInfoDelta","data":{"path":".loreignore","size":13,"action":"add","flagModify":false,"flagMerged":false,"flagFile":true,"fromPath":""}}
+{"tagName":"revisionInfoDelta","data":{"path":"pack/a.txt","size":1,"action":"add","flagModify":false,"flagMerged":false,"flagFile":true,"fromPath":""}}
+{"tagName":"revisionInfoDelta","data":{"path":"main.c","size":2,"action":"add","flagModify":false,"flagMerged":false,"flagFile":true,"fromPath":""}}
+{"tagName":"complete","data":{"status":0,"error":{"errorCode":0,"message":"","traceLocations":[]}}}

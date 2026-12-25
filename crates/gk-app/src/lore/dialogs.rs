@@ -29,13 +29,8 @@ pub enum LoreDialog {
 
 pub fn sync(s: &LoreSession) {
     s.run_op("Sync", Refresh::ALL, |l, c, e| {
-        Ok(if l.sync(c, e)? {
-            "The sync merged the server's revisions, and some files have conflicts. \
-             Resolve them, then commit."
-                .into()
-        } else {
-            String::new()
-        })
+        // Conflicts are told by the banner of the merge in progress.
+        l.sync(c, e).map(|_| String::new())
     });
 }
 
@@ -285,12 +280,7 @@ impl LoreDialog {
                         m => m.to_string(),
                     };
                     s.run_op(format!("Merge {f}"), Refresh::ALL, move |l, c, e| {
-                        Ok(match l.merge_branch(&f, &m, c, e)?.len() {
-                            0 => String::new(),
-                            n => format!(
-                                "Merging {f}: {n} file(s) have conflicts. Resolve them, then commit."
-                            ),
-                        })
+                        l.merge_branch(&f, &m, c, e).map(|_| String::new())
                     });
                 }
                 out

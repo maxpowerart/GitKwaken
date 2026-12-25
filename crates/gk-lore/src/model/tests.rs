@@ -238,3 +238,55 @@ fn newer_output_is_tolerated() {
     assert!(f.unstaged.is_empty());
     assert!(StatusInfo::from_events(&[]).is_none());
 }
+
+#[test]
+fn ignored_paths_are_not_changes() {
+    let ev = load("status-ignored");
+    assert_eq!(ev.iter().filter(|e| e.is("filterExclude")).count(), 3);
+    let f = Files::from_events(&ev);
+    // A new folder without files in it comes as one entry.
+    assert_eq!(
+        brief(&f.unstaged),
+        [("empty", Kind::Untracked), ("new.txt", Kind::Untracked)]
+    );
+    assert!(f.unstaged[0].dir && !f.unstaged[1].dir);
+    assert!(f.staged.is_empty());
+}
+
+#[test]
+fn imported_history_keeps_the_dates_of_git() {
+    let h = Revision::from_events(&load("history-imported"));
+    assert_eq!(h.len(), 2);
+    assert_eq!(h[0].git, None);
+    assert_eq!(h[0].date_ms(), h[0].time_ms);
+    let g = h[1].git.as_ref().unwrap();
+    assert_eq!(g.commit, "0123456789abcdef0123456789abcdef01234567");
+    assert_eq!(g.author, "Carol <carol@example.com>");
+    assert_eq!(h[1].date_ms(), 1_614_823_567_000);
+    assert!(h[1].time_ms > h[1].date_ms());
+    assert_eq!(h[1].author, "alice@example.com");
+    let d = RevisionDetails::from_events(&load("revision-info-imported")).unwrap();
+    assert_eq!(d.revision.git, h[1].git);
+    assert_eq!(d.files.len(), 4);
+}
+
+#[test]
+fn git_dates_in_every_format() {
+    let ms = |v: serde_json::Value| git_date_ms(&serde_json::json!({ "data": v }));
+    for v in [
+        "2021-03-04T05:06:07+03:00",
+        "2021-03-04T02:06:07Z",
+        "2021-03-04 05:06:07 +0300",
+        "Thu, 4 Mar 2021 05:06:07 +0300",
+        "Thu Mar 4 05:06:07 2021 +0300",
+        "1614823567 +0300",
+        "1614823567",
+    ] {
+        assert_eq!(ms(v.into()), Some(1_614_823_567_000), "{v}");
+    }
+    assert_eq!(ms(1_614_823_567.into()), Some(1_614_823_567_000));
+    assert_eq!(ms(1_614_823_567_000_i64.into()), Some(1_614_823_567_000));
+    for v in ["", "yesterday"] {
+        assert_eq!(ms(v.into()), None, "the time of Lore is shown");
+    }
+}

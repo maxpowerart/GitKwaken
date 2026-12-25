@@ -164,10 +164,7 @@ pub fn lock_mark(snap: &LoreSnapshot, path: &str) -> Option<LockMark> {
         format!("Locked by {}", r.owner_name(l))
     };
     if l.locked_ms > 0 {
-        text += &format!(
-            " since {}",
-            crate::util::format_time(l.locked_ms / 1000, 0, true)
-        );
+        text += &format!(" since {}", crate::util::relative(l.locked_ms / 1000));
     }
     if !mine {
         text += "\nA lock only informs: Lore still lets you commit and push this file.";
