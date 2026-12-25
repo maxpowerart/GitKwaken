@@ -45,7 +45,8 @@ fetch() { # product sha256
   local dir="$DEST/$1.unpacked"
   mkdir "$dir"
   if [ "$ext" = zip ]; then
-    unzip -q "$DEST/$file" -d "$dir"
+    # Git for Windows has no unzip; the tar of Windows itself reads zip archives.
+    "$(cygpath -S)/tar.exe" -xf "$(cygpath -w "$DEST/$file")" -C "$(cygpath -w "$dir")"
   else
     tar -C "$dir" -xzf "$DEST/$file"
   fi
