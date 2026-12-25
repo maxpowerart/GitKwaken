@@ -42,6 +42,7 @@ pub fn installer() -> &'static Installer {
 
 /// Where to look for `lore`; true when that changed.
 pub fn set_places(settings: &gk_settings::Settings) -> bool {
+    gk_lore::client::set_connections(settings.lore_connections);
     tool::set_places(tool::Places {
         settings: settings.lore_path.clone(),
         tools: Some(gk_settings::Settings::config_dir().join("tools")),

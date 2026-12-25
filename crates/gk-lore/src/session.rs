@@ -8,6 +8,8 @@
 //!   locks, on open, after operations, on request and every few minutes. Kept
 //!   apart because a server that is down costs seconds per command;
 //! - `gk-lore-ops`: the write operations, one after another;
+//! - `gk-lore-live`: listens to the server's notices about pushes and locks
+//!   and then asks the server again, instead of asking every few minutes;
 //! - `gk-lore-events`: file watcher events.
 //!
 //! Lazy loads (diffs, revision details) run on short-lived threads, at most
@@ -16,9 +18,10 @@
 
 use crate::client::{DiffOptions, Lore, LoreError};
 use crate::event::{self, Event};
-use crate::model::{Action, Branch, Files, Lock, Revision, RevisionDetails, StatusInfo};
+use crate::model::{Action, Branch, Files, Lock, Notice, Revision, RevisionDetails, StatusInfo};
 use crate::repo::LoreRepo;
 use crate::tool;
+use crate::view::View;
 use anyhow::Result;
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
 use gk_cli::{CancelToken, CommandLog};
@@ -27,7 +30,7 @@ use gk_core::{Load, Message, MessageKind};
 use gk_diff::FileDiff;
 use gk_status::watch;
 use parking_lot::{Condvar, Mutex, RwLock};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -43,6 +46,13 @@ const MIN_SCAN_PAUSE: Duration = Duration::from_millis(300);
 
 /// Late watcher events of an own operation are dropped this long.
 const OP_GRACE: Duration = Duration::from_millis(40);
+
+/// How long one listener runs. A lost connection is not always noticed, so
+/// it is made anew from time to time.
+const LISTEN_TIME: Duration = Duration::from_secs(1800);
+
+/// First and longest pause before listening again after a failure.
+const LISTEN_AGAIN: (Duration, Duration) = (Duration::from_secs(2), Duration::from_secs(60));
 
 /// Which history the list shows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -119,6 +129,10 @@ pub struct LoreSnapshot {
     pub history_error: Option<String>,
     pub remote: Arc<RemoteInfo>,
     pub remote_loading: bool,
+    /// The server reports pushes and locks as they happen.
+    pub live: bool,
+    /// Which files are on disk.
+    pub view: Arc<View>,
     pub op: Option<OpProgress>,
     pub messages: Vec<Message>,
     pub version: Option<String>,
@@ -237,6 +251,10 @@ struct OpJob {
     again: bool,
 }
 
+/// The tracked files asked about, whether they are staged (a new decision
+/// is), the revision, and whether the server could be asked.
+type MergeKey = (Vec<(String, bool)>, Option<String>, bool);
+
 struct Slot<K, V> {
     key: Option<K>,
     value: Option<Load<V>>,
@@ -276,6 +294,12 @@ struct Shared {
     remote_every: Mutex<Option<Duration>>,
     diff: Mutex<Slot<(LoreTarget, u64, DiffOptions), FileDiff>>,
     details: Mutex<Slot<String, RevisionDetails>>,
+    unmergeable: Mutex<Slot<MergeKey, HashSet<String>>>,
+    /// Whether to listen to the server; wakes the thread on a change.
+    live_on: AtomicBool,
+    live_tx: Sender<()>,
+    /// Ends the running listener.
+    live_stop: Mutex<CancelToken>,
     loads: Mutex<usize>,
     load_done: Condvar,
     watcher: Mutex<Option<watch::Watcher>>,
@@ -324,6 +348,8 @@ impl Drop for CloseGuard {
         i.watcher.lock().take();
         let _ = i.local_tx.send(Refresh::default());
         let _ = i.remote_tx.send(());
+        let _ = i.live_tx.send(());
+        i.live_stop.lock().cancel();
         let _ = i.op_tx.send(OpJob {
             label: String::new(),
             run: None,
@@ -359,9 +385,17 @@ impl LoreSession {
         remote_every: Option<Duration>,
         repaint: impl Fn() + Send + Sync + 'static,
     ) -> Self {
-        let (s, local_rx, remote_rx, op_rx) = Self::build(repo, lore, remote_every, repaint);
+        let (s, rx) = Self::build(repo, lore, remote_every, repaint);
+        let Queues {
+            local: local_rx,
+            remote: remote_rx,
+            ops: op_rx,
+            live: live_rx,
+        } = rx;
         let i = s.inner.clone();
         spawn("gk-lore-local", move || local_loop(&i, &local_rx));
+        let i = s.inner.clone();
+        spawn("gk-lore-live", move || live_loop(&i, &live_rx));
         let i = s.inner.clone();
         spawn("gk-lore-remote", move || remote_loop(&i, &remote_rx));
         let i = s.inner.clone();
@@ -394,7 +428,7 @@ impl LoreSession {
     /// one revision, for UI tests.
     pub fn fixed(repo: LoreRepo, snap: LoreSnapshot, details: RevisionDetails) -> Self {
         let lore = Lore::new(&repo.root, CommandLog::default());
-        let (s, ..) = Self::build(repo, lore, None, || {});
+        let (s, _) = Self::build(repo, lore, None, || {});
         *s.inner.snap.write() = snap;
         *s.inner.details.lock() = Slot {
             key: Some(details.revision.hash.clone()),
@@ -404,16 +438,17 @@ impl LoreSession {
         s
     }
 
-    #[allow(clippy::type_complexity)]
     fn build(
         repo: LoreRepo,
         lore: Lore,
         remote_every: Option<Duration>,
         repaint: impl Fn() + Send + Sync + 'static,
-    ) -> (Self, Receiver<Refresh>, Receiver<()>, Receiver<OpJob>) {
+    ) -> (Self, Queues) {
         let (local_tx, local_rx) = unbounded();
         let (remote_tx, remote_rx) = unbounded();
         let (op_tx, op_rx) = unbounded();
+        let (live_tx, live_rx) = unbounded();
+        let view = Arc::new(View::read(&repo.root));
         let query = HistoryQuery {
             limit: HISTORY_STEP,
             ..Default::default()
@@ -426,6 +461,7 @@ impl LoreSession {
                 history_loading: true,
                 remote_loading: true,
                 history_query: query.clone(),
+                view,
                 ..Default::default()
             }),
             repaint: Box::new(repaint),
@@ -437,6 +473,10 @@ impl LoreSession {
             remote_every: Mutex::new(remote_every),
             diff: Mutex::default(),
             details: Mutex::default(),
+            unmergeable: Mutex::default(),
+            live_on: AtomicBool::new(false),
+            live_tx,
+            live_stop: Mutex::new(CancelToken::new()),
             loads: Mutex::new(0),
             load_done: Condvar::new(),
             watcher: Mutex::new(None),
@@ -446,7 +486,23 @@ impl LoreSession {
             _close: Arc::new(CloseGuard(inner.clone())),
             inner,
         };
-        (s, local_rx, remote_rx, op_rx)
+        let queues = Queues {
+            local: local_rx,
+            remote: remote_rx,
+            ops: op_rx,
+            live: live_rx,
+        };
+        (s, queues)
+    }
+
+    /// Whether to be told by the server what happens there.
+    pub fn set_live(&self, on: bool) {
+        if self.inner.live_on.swap(on, Ordering::SeqCst) != on {
+            if !on {
+                self.inner.live_stop.lock().cancel();
+            }
+            let _ = self.inner.live_tx.send(());
+        }
     }
 
     pub fn repo(&self) -> &LoreRepo {
@@ -549,6 +605,7 @@ impl LoreSession {
             // What could not be read without the login is read again.
             forget_failed(&self.inner.diff);
             forget_failed(&self.inner.details);
+            forget_failed(&self.inner.unmergeable);
             self.refresh(Refresh {
                 files: false,
                 history: true,
@@ -591,6 +648,30 @@ impl LoreSession {
         )
     }
 
+    /// Which changed files cannot be merged. New files have no decision yet,
+    /// but the repository's list of extensions covers them once committed.
+    pub fn unmergeable(&self, snap: &LoreSnapshot) -> Load<HashSet<String>> {
+        let files: Vec<(String, bool)> = snap
+            .files
+            .staged
+            .iter()
+            .chain(&snap.files.unstaged)
+            .filter(|f| !f.dir && f.action != Action::Add)
+            .map(|f| (f.path.clone(), f.staged))
+            .collect();
+        if files.is_empty() {
+            return Load::Ready(Arc::default());
+        }
+        let paths: Vec<String> = files.iter().map(|f| f.0.clone()).collect();
+        let online = snap.remote.online();
+        load(
+            &self.inner,
+            |s| &s.unmergeable,
+            (files, snap.info.revision.clone(), online),
+            move |lore| lore.unmergeable(&paths, !online),
+        )
+    }
+
     pub fn revision_details(&self, hash: &str) -> Load<RevisionDetails> {
         let h = hash.to_string();
         load(
@@ -599,6 +680,95 @@ impl LoreSession {
             hash.to_string(),
             move |lore| lore.revision_details(&h),
         )
+    }
+}
+
+/// What the threads of a session wait for.
+struct Queues {
+    local: Receiver<Refresh>,
+    remote: Receiver<()>,
+    ops: Receiver<OpJob>,
+    live: Receiver<()>,
+}
+
+/// Keeps a listener running while the server answers and it is wanted.
+fn live_loop(i: &Shared, rx: &Receiver<()>) {
+    let mut pause = LISTEN_AGAIN.0;
+    let mut heard_before = false;
+    loop {
+        // Woken by the first answer of the server, by the setting and by the
+        // end of the session.
+        loop {
+            let on = i.live_on.load(Ordering::SeqCst);
+            let (online, login) = {
+                let r = &i.snap.read().remote;
+                (r.online(), r.login_needed)
+            };
+            if i.closed() || on && online {
+                break;
+            }
+            // Once connected, look now and then whether the server is back.
+            if on && heard_before && !login {
+                if rx.recv_timeout(pause) == Err(RecvTimeoutError::Timeout) {
+                    pause = (pause * 2).min(LISTEN_AGAIN.1);
+                    let _ = i.remote_tx.send(());
+                }
+            } else if rx.recv().is_err() {
+                return;
+            }
+        }
+        if i.closed() {
+            return;
+        }
+        let stop = CancelToken::ending_with_app();
+        *i.live_stop.lock() = stop.clone();
+        // Cancelled between the check above and here.
+        if i.closed() || !i.live_on.load(Ordering::SeqCst) {
+            continue;
+        }
+        let started = Instant::now();
+        let r = i.lore.listen(LISTEN_TIME, &stop, &mut |n| {
+            match n {
+                Notice::Listening => {
+                    i.update(|s| s.live = true);
+                    // Whatever happened in between was not reported.
+                    if !std::mem::replace(&mut heard_before, true) {
+                        return;
+                    }
+                }
+                // Shown from the server: its newest revisions are wanted.
+                Notice::Branches if i.query.lock().remote => {
+                    let _ = i.local_tx.send(Refresh {
+                        history: true,
+                        ..Default::default()
+                    });
+                }
+                Notice::Branches | Notice::Locks => {}
+            }
+            let _ = i.remote_tx.send(());
+        });
+        i.update(|s| s.live = false);
+        if i.closed() {
+            return;
+        }
+        if started.elapsed() >= LISTEN_AGAIN.1 {
+            pause = LISTEN_AGAIN.0;
+        }
+        if started.elapsed() >= LISTEN_TIME {
+            continue;
+        }
+        // Lost or refused. The state of the server is news, too.
+        if r.is_ok() && i.live_on.load(Ordering::SeqCst) {
+            let _ = i.remote_tx.send(());
+        }
+        let end = Instant::now() + pause;
+        pause = (pause * 2).min(LISTEN_AGAIN.1);
+        while let Some(left) = end.checked_duration_since(Instant::now()) {
+            let _ = rx.recv_timeout(left);
+            if i.closed() {
+                return;
+            }
+        }
     }
 }
 
@@ -787,6 +957,7 @@ fn local_loop(i: &Shared, rx: &Receiver<Refresh>) {
 }
 
 fn publish_status(i: &Shared, info: StatusInfo, files: Files, scanning: bool) {
+    let view = View::read(&i.repo.root);
     i.update(|s| {
         // The scan also runs when a file's time changed; keep the
         // generation (and with it the open diff) when nothing else did.
@@ -796,6 +967,9 @@ fn publish_status(i: &Shared, info: StatusInfo, files: Files, scanning: bool) {
         }
         s.files = Arc::new(files);
         s.info = Arc::new(info);
+        if *s.view != view {
+            s.view = Arc::new(view);
+        }
         s.loaded = true;
         s.scanning = scanning;
         s.status_error = None;
@@ -853,6 +1027,8 @@ fn remote_loop(i: &Shared, rx: &Receiver<()>) {
         let _ = match every {
             Some(d) => match rx.recv_timeout(d) {
                 Err(RecvTimeoutError::Disconnected) => return,
+                // The server says when there is something new.
+                Err(RecvTimeoutError::Timeout) if i.snap.read().live => continue,
                 _ => Ok(()),
             },
             None => rx.recv(),
@@ -871,6 +1047,7 @@ fn remote_loop(i: &Shared, rx: &Receiver<()>) {
             s.remote = Arc::new(info);
             s.remote_loading = false;
         });
+        let _ = i.live_tx.send(());
         name_authors(i);
     }
 }

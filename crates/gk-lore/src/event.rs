@@ -127,6 +127,10 @@ impl Progress {
                 let n = int_of(e.data.get("count")?, "totalCount");
                 (n > 0).then(|| format!("Staged {n} items"))
             }
+            "repositoryInstanceCloneProgress" => {
+                let n = e.int("clonedEntryCount") + e.int("copiedFileCount");
+                (e.str("phase") == "copying").then(|| format!("Copied {n} files"))
+            }
             // A push knows its totals before the first event.
             "branchPushFragmentProgress" => {
                 let count = e.int("count");
@@ -147,12 +151,12 @@ impl Progress {
     /// `, 1.0 GiB of 4.0 GiB, 50.0 MiB/s, 1 min left`, as far as it is known.
     fn bytes(&mut self, done: i64, total: Total, now: Instant) -> String {
         let speed = self.speed.at(done, now);
-        let mut s = format!(", {}", size(done));
+        let mut s = format!(", {}", size(done.max(0) as u64));
         if total.last {
-            s += &format!(" of {}", size(total.count));
+            s += &format!(" of {}", size(total.count.max(0) as u64));
         }
         if let Some(v) = speed {
-            s += &format!(", {}/s", size(v as i64));
+            s += &format!(", {}/s", size(v as u64));
             if total.last && total.count > done {
                 s += &format!(", {} left", duration((total.count - done) as f64 / v));
             }
@@ -233,8 +237,8 @@ pub fn login_text(e: &Event) -> String {
 }
 
 /// Powers of 1024, named like Lore names them.
-fn size(n: i64) -> String {
-    let n = n.max(0) as f64;
+pub fn size(n: u64) -> String {
+    let n = n as f64;
     match n {
         ..1024.0 => format!("{n} bytes"),
         ..1048576.0 => format!("{:.1} KiB", n / 1024.0),

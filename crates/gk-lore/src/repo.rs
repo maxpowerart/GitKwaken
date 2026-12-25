@@ -65,6 +65,18 @@ pub struct LoreRepo {
     pub remote_url: String,
     /// Identity commits are made with, when the working copy sets one.
     pub identity: Option<String>,
+    pub store: Store,
+}
+
+/// Where the data of a working copy is, apart from its files.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Store {
+    /// In its own `.lore` folder.
+    #[default]
+    Own,
+    /// In a store all clones from the server on this computer can use; at
+    /// Lore's usual place without a path.
+    Shared(Option<PathBuf>),
 }
 
 impl LoreRepo {
@@ -75,6 +87,7 @@ impl LoreRepo {
             root,
             remote_url: String::new(),
             identity: None,
+            store: Store::Own,
         };
         repo.read_config();
         Ok(repo)
@@ -97,6 +110,12 @@ impl LoreRepo {
         };
         self.remote_url = get("remote_url").unwrap_or_default();
         self.identity = get("identity");
+        if let Some(s) = t.get("shared_store_to_use").and_then(|v| v.as_table())
+            && s.get("use_shared_store").and_then(|v| v.as_bool()) == Some(true)
+        {
+            let path = s.get("shared_store_path").and_then(|v| v.as_str());
+            self.store = Store::Shared(path.filter(|p| !p.is_empty()).map(Into::into));
+        }
     }
 
     pub fn abs(&self, rel: &str) -> PathBuf {
@@ -152,6 +171,13 @@ mod tests {
         assert_eq!(r.remote_url, "lore://127.0.0.1:1");
         assert_eq!(r.identity.as_deref(), Some("alice@example.com"));
         assert_eq!(r.abs("src/x.rs"), p("a").join("src").join("x.rs"));
+        assert_eq!(r.store, Store::Own);
+        for (path, want) in [("", None), ("shared_store_path = \"D:/s\"", Some("D:/s"))] {
+            let t = format!("[shared_store_to_use]\nuse_shared_store = true\n{path}\n");
+            std::fs::write(p("a/.lore/config.toml"), t).unwrap();
+            let r = LoreRepo::open(&p("a")).unwrap();
+            assert_eq!(r.store, Store::Shared(want.map(Into::into)));
+        }
         std::fs::write(p("a/.lore/config.toml"), "= broken").unwrap();
         assert!(LoreRepo::open(&p("a")).is_ok());
     }

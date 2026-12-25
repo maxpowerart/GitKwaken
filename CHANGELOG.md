@@ -14,6 +14,8 @@ user-facing.
   agree (checked, into its own folder), and leads through the login in the browser when a server
   wants one.
   A clone shows its speed, and totals and the time left once Lore has counted all files.
+  Clone only some folders and change the choice later, keep the downloaded data of several
+  clones in one shared store, and make, move and delete workspaces of a repository.
 
 ## 1.0.5
 

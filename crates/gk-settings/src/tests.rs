@@ -56,6 +56,8 @@ fn defaults_roundtrip() {
     s.window.position = Some([10.0, 20.5]);
     s.git_path = Some(PathBuf::from(r"C:\Program Files\Git\bin\git.exe"));
     s.lore_path = Some(PathBuf::from(r"C:\tools\lore.exe"));
+    s.lore_connections = 4;
+    s.lore_live = false;
     s.external_diff_tool = Some(ExternalTool {
         name: "Beyond Compare".into(),
         command: "bcomp".into(),

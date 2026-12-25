@@ -1,0 +1,24 @@
+# Clone dialog: only the folder src, over a shared store.
+wait 3000
+key P ctrl shift
+wait 400
+type Clone repository
+wait 300
+key Enter
+wait 800
+type lore://127.0.0.1:$PORT/parts
+key Tab
+key A ctrl
+type $WORK/parts/clones
+wait 400
+click 408 480
+wait 3000
+click 434 483
+wait 400
+click 407 560
+wait 400
+shot $OUT/clone-folders.png
+key Enter
+wait 5000
+shot $OUT/clone-partial.png
+exit

@@ -286,6 +286,19 @@ Linux on x86-64; Lore's Linux build needs glibc 2.39 or newer.
   theirs / mark resolved), sync, push, history of any branch with revision numbers, details and
   text diffs, create / switch / merge branches, clone, locks. History imported
   from git shows its original dates (metadata `git-date`).
+- **Only some folders**: the clone dialog lists the repository's folders with their sizes, and
+  Repository › "Folders on disk…" changes the choice later. The status bar then says "Partial
+  copy". Files that are not on disk are not reported as deleted. Deleting a whole folder in such a
+  copy would also delete its files that are not on disk, so GitKwaken stages the deleted files and
+  never the folder.
+- **Shared store**: clones of one server can keep the downloaded data in one place (clone dialog).
+  Such a clone can have more **workspaces** (Repository › "Workspaces…", Lore calls them
+  instances): on a volume that shares data between files (ReFS / Dev Drive, Btrfs, XFS, APFS) a new
+  one takes seconds and almost no space. Elsewhere, such as on NTFS, GitKwaken says so and offers
+  a full copy with its size. Workspaces can be opened, moved and deleted there.
+- **Upkeep**: Repository › "Verify repository" and "Free up space".
+- **Connections**: Settings › General sets the connections of a transfer (1 to 10). The default is
+  Lore's own, 1; more made no reliable difference against a server on the same machine.
 - **Locks only inform.** Lore lets everybody commit and push a locked file. GitKwaken shows who
   holds a lock, and asks before you commit a file somebody else has locked. A server without
   login cannot tell who that is.

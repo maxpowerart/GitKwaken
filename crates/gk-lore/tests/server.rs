@@ -47,16 +47,16 @@ fn binaries() -> Option<(PathBuf, PathBuf)> {
 }
 
 struct Server {
-    child: Child,
+    child: Option<Child>,
     port: u16,
+    http: u16,
     dir: tempfile::TempDir,
     lore: PathBuf,
 }
 
 impl Drop for Server {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.stop();
     }
 }
 
@@ -78,7 +78,7 @@ impl Server {
     }
 
     fn start_with(config: &str) -> Option<Server> {
-        let (lore, exe) = binaries()?;
+        let (lore, _) = binaries()?;
         let dir = tempfile::tempdir().unwrap();
         let (port, http) = (free_port(), free_port());
         let store = dir
@@ -100,11 +100,25 @@ impl Server {
             ),
         )
         .unwrap();
-        let log = std::fs::File::create(dir.path().join("server.log")).unwrap();
-        let mut cmd = Command::new(exe);
+        let mut s = Server {
+            child: None,
+            port,
+            http,
+            dir,
+            lore,
+        };
+        s.run();
+        Some(s)
+    }
+
+    /// Starts the process, on the ports and data it had before.
+    fn run(&mut self) {
+        let dir = self.dir.path();
+        let log = std::fs::File::create(dir.join("server.log")).unwrap();
+        let mut cmd = Command::new(binaries().unwrap().1);
         cmd.arg("--config")
-            .arg(dir.path().join("config"))
-            .current_dir(dir.path())
+            .arg(dir.join("config"))
+            .current_dir(dir)
             .env_remove("LORE_ENV")
             .stdin(Stdio::null())
             .stdout(log.try_clone().unwrap())
@@ -114,24 +128,25 @@ impl Server {
             use std::os::windows::process::CommandExt as _;
             cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         }
-        let s = Server {
-            child: cmd.spawn().unwrap(),
-            port,
-            dir,
-            lore,
-        };
+        self.child = Some(cmd.spawn().unwrap());
         let end = Instant::now() + Duration::from_secs(60);
-        while TcpStream::connect(("127.0.0.1", http)).is_err()
-            || TcpStream::connect(("127.0.0.1", port)).is_err()
+        while TcpStream::connect(("127.0.0.1", self.http)).is_err()
+            || TcpStream::connect(("127.0.0.1", self.port)).is_err()
         {
             assert!(
                 Instant::now() < end,
                 "server did not start:\n{}",
-                std::fs::read_to_string(s.dir.path().join("server.log")).unwrap_or_default()
+                std::fs::read_to_string(dir.join("server.log")).unwrap_or_default()
             );
             std::thread::sleep(Duration::from_millis(100));
         }
-        Some(s)
+    }
+
+    fn stop(&mut self) {
+        if let Some(mut c) = self.child.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
     }
 
     fn url(&self) -> String {
@@ -180,19 +195,19 @@ impl Server {
         let b = self.path("bob");
         let mut progress = 0;
         self.client(self.dir.path())
-            .clone_repo(
-                &self.url(),
-                &b,
-                None,
-                Some("bob@example.com"),
-                &c,
-                &mut |e| {
-                    progress += e.is("repositoryCloneProgress") as u32;
-                },
-            )
+            .clone_repo(&self.url(), &b, &as_user("bob@example.com"), &c, &mut |e| {
+                progress += e.is("repositoryCloneProgress") as u32;
+            })
             .unwrap();
         assert!(progress > 0);
         (alice, self.client(&b))
+    }
+}
+
+fn as_user(identity: &str) -> CloneOptions {
+    CloneOptions {
+        identity: Some(identity.into()),
+        ..Default::default()
     }
 }
 
@@ -391,8 +406,7 @@ fn client_against_a_server() {
         .clone_repo(
             &format!("{}-missing", server.url()),
             &server.path("x"),
-            None,
-            None,
+            &CloneOptions::default(),
             &c,
             no,
         )
@@ -533,8 +547,7 @@ fn session_follows_the_working_copy() {
     assert!(m.text.contains("nope.txt"));
 
     // The server goes away: local work continues, the last answer stays.
-    server.child.kill().unwrap();
-    server.child.wait().unwrap();
+    server.stop();
     s.refresh(Refresh::REMOTE);
     wait(&s, "offline", |s| s.remote.error.clone());
     assert!(!s.snapshot().remote.online() && !s.snapshot().remote.locks.is_empty());
@@ -576,7 +589,7 @@ fn login_when_the_server_wants_one() {
     refused(
         server
             .client(server.dir.path())
-            .clone_repo(&url, &server.path("x"), None, None, &c, no)
+            .clone_repo(&url, &server.path("x"), &CloneOptions::default(), &c, no)
             .unwrap_err(),
     );
 
@@ -652,4 +665,302 @@ fn a_login_can_be_cancelled() {
         });
     assert!(r.is_err() && c.is_cancelled());
     assert!(started.elapsed() < Duration::from_secs(30));
+}
+
+fn write(l: &Lore, path: &str, text: &str) {
+    let p = path
+        .split('/')
+        .fold(l.cwd().to_path_buf(), |p, c| p.join(c));
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(p, text).unwrap();
+}
+
+fn names(v: &[TreeNode]) -> Vec<&str> {
+    v.iter().map(|n| n.path.as_str()).collect()
+}
+
+/// A copy with some folders only: what is not on disk is never reported as
+/// deleted, and never leaves the repository.
+#[test]
+fn part_of_a_repository() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let (alice, _) = server.two_users();
+    let c = CancelToken::new();
+    let no = &mut |_: &Event| {};
+    for f in [
+        "art/big.bin",
+        "docs/internal/plan.md",
+        "src/core/a.c",
+        "src/b.c",
+        "top.txt",
+    ] {
+        write(&alice, f, f);
+    }
+    commit(
+        &alice,
+        &["art", "docs/internal/plan.md", "src", "top.txt"],
+        "More folders",
+    );
+    alice.push(&c, no).unwrap();
+
+    // Choosing before anything is cloned.
+    let at = server.client(server.dir.path());
+    let listing = at.listing(&server.url(), None, &c).unwrap();
+    let top = listing.lore().folder("").unwrap();
+    assert_eq!(
+        names(&top),
+        ["art", "docs", "src", "old name.txt", "top.txt"]
+    );
+    assert!(top[0].dir && !top[4].dir);
+    assert_eq!(top[2].size, 19, "of all files below");
+    assert_eq!(
+        names(&listing.lore().folder("src").unwrap()),
+        ["src/core", "src/b.c"]
+    );
+    let temp = listing.lore().cwd().to_path_buf();
+    drop(listing);
+    assert!(!temp.exists());
+
+    let view = |p: &[&str]| View::Folders(Folders::of(p));
+    let dest = server.path("part");
+    let o = CloneOptions {
+        view: view(&["src", "docs"]),
+        ..as_user("cleo@example.com")
+    };
+    at.clone_repo(&server.url(), &dest, &o, &c, no).unwrap();
+    let cleo = server.client(&dest);
+    let has = |p: &str| dest.join(p).exists();
+    assert!(has("src/core/a.c") && has("top.txt") && !has("art"));
+    assert_eq!(View::read(&dest), o.view);
+    assert!(cleo.status(true).unwrap().1.is_clean());
+
+    // Another choice, keeping an exception.
+    let mut f = Folders::of(&["art", "docs"]);
+    f.set("docs/internal", false);
+    let v = View::Folders(f);
+    cleo.set_view(&v, &c, no).unwrap();
+    assert!(has("art/big.bin") && has("docs/guide.md") && !has("docs/internal") && !has("src"));
+    assert_eq!(View::read(&dest), v);
+    assert!(cleo.status(true).unwrap().1.is_clean());
+
+    // The whole folder is deleted: its files are, the hidden one is not.
+    std::fs::remove_dir_all(dest.join("docs")).unwrap();
+    let (_, files) = cleo.status(true).unwrap();
+    assert_eq!(
+        kinds(&files.unstaged),
+        [("docs/guide.md".to_string(), Kind::Deleted)]
+    );
+    commit(&cleo, &["docs/guide.md"], "No guide");
+    cleo.push(&c, no).unwrap();
+    alice.sync(&c, no).unwrap();
+    assert!(!alice.cwd().join("docs/guide.md").exists());
+    assert!(alice.cwd().join("docs/internal/plan.md").exists());
+    assert!(alice.cwd().join("src/core/a.c").exists());
+
+    // Lore keeps changed files, and says so.
+    write(&cleo, "art/big.bin", "changed");
+    let e = cleo.set_view(&view(&["src"]), &c, no).unwrap_err();
+    assert!(e.to_string().contains("Local modifications"), "{e}");
+    assert!(has("art/big.bin"));
+    cleo.discard(&list(&["art/big.bin"]), &c, no).unwrap();
+    cleo.set_view(&View::All, &c, no).unwrap();
+    assert!(has("art/big.bin") && has("src/b.c") && has("docs/internal/plan.md"));
+    assert_eq!(View::read(&dest), View::All);
+}
+
+/// Workspaces over a shared store. The volume of the test folder usually
+/// cannot share blocks: then only a copy is possible.
+#[test]
+fn workspaces() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let (alice, _) = server.two_users();
+    let c = CancelToken::new();
+    let no = &mut |_: &Event| {};
+    let e = alice.plan_instance(&server.path("x")).unwrap_err();
+    assert!(e.to_string().contains("shared store"), "{e}");
+
+    let one = server.path("one");
+    let o = CloneOptions {
+        shared_store: true,
+        ..as_user("cleo@example.com")
+    };
+    server
+        .client(server.dir.path())
+        .clone_repo(&server.url(), &one, &o, &c, no)
+        .unwrap();
+    let cleo = server.client(&one);
+    let repo = LoreRepo::open(&one).unwrap();
+    assert_eq!(repo.store, Store::Shared(None));
+    let store = cleo.default_store(&repo.remote_url).unwrap();
+    assert!(store.starts_with(server.path("global")), "{store:?}");
+    assert!(store.is_dir());
+
+    write(&cleo, "docs/guide.md", "changed\n");
+    let two = server.path("two");
+    let plan = cleo.plan_instance(&two).unwrap();
+    assert!(!two.exists(), "a plan changes nothing");
+    assert!(plan.size > 0 && plan.files > 2 && plan.available > plan.size);
+    if let Some(shares) = gk_lore::volume::shares_blocks(&two) {
+        assert_eq!(plan.shares, shares);
+    }
+    if !plan.shares {
+        assert!(!plan.reason.is_empty());
+        let e = cleo.new_instance(&two, false, &c, no).unwrap_err();
+        assert!(e.to_string().contains("sharing data blocks"), "{e}");
+        assert!(!two.exists());
+    }
+    cleo.new_instance(&two, !plan.shares, &c, no).unwrap();
+    let text = std::fs::read_to_string(two.join("docs/guide.md")).unwrap();
+    assert_eq!(text, "changed\n", "changes come along");
+
+    let paths = |l: &Lore| -> Vec<(PathBuf, bool)> {
+        let mut v: Vec<_> = l
+            .instances()
+            .unwrap()
+            .into_iter()
+            .map(|i| (i.path, i.stale))
+            .collect();
+        v.sort();
+        v
+    };
+    let same = |p: &Path| p.to_string_lossy().replace('\\', "/");
+    let all = cleo.instances().unwrap();
+    assert!(
+        all.iter()
+            .all(|i| i.branch == "main" && i.revision.is_some())
+    );
+    assert_eq!(all.len(), 2);
+
+    let three = server.path("three");
+    cleo.move_instance(&two, &three).unwrap();
+    assert!(three.is_dir() && !two.exists());
+    assert!(
+        paths(&cleo)
+            .iter()
+            .any(|(p, _)| same(p).ends_with("/three"))
+    );
+    cleo.delete_instance(&three).unwrap();
+    assert!(!three.exists());
+    assert_eq!(paths(&cleo).len(), 1);
+
+    // A folder deleted by hand stays in the list until it is cleaned up.
+    cleo.new_instance(&two, true, &c, no).unwrap();
+    std::fs::remove_dir_all(&two).unwrap();
+    assert_eq!(paths(&cleo).iter().filter(|p| p.1).count(), 1);
+    assert_eq!(cleo.prune_instances(true).unwrap().len(), 1);
+    assert_eq!(paths(&cleo).len(), 2, "a preview changes nothing");
+    cleo.prune_instances(false).unwrap();
+    assert_eq!(paths(&cleo).len(), 1);
+
+    cleo.verify(&c, no).unwrap();
+    cleo.collect_garbage(&c, no).unwrap();
+}
+
+/// Pushes and locks of others show up without asking, also after the server
+/// was away.
+#[test]
+fn news_from_the_server() {
+    let Some(mut server) = Server::start() else {
+        return;
+    };
+    let (alice, bob) = server.two_users();
+    let c = CancelToken::new();
+    let no = &mut |_: &Event| {};
+    let repo = LoreRepo::open(alice.cwd()).unwrap();
+    let s = LoreSession::open_with(repo, alice.clone(), None, || {});
+    s.set_live(true);
+    wait(&s, "listening", |s| s.live.then_some(()));
+
+    write(&bob, "docs/guide.md", "bob\n");
+    commit(&bob, &["docs/guide.md"], "Bob's guide");
+    bob.push(&c, no).unwrap();
+    wait(&s, "push", |s| {
+        (s.ahead_behind() == Some((0, 1))).then_some(())
+    });
+    bob.lock(&list(&["old name.txt"]), &c, no).unwrap();
+    wait(&s, "lock", |s| (s.remote.locks.len() == 1).then_some(()));
+    bob.unlock(&list(&["old name.txt"]), &c, no).unwrap();
+    wait(&s, "unlock", |s| s.remote.locks.is_empty().then_some(()));
+
+    s.set_live(false);
+    wait(&s, "switched off", |s| (!s.live).then_some(()));
+    s.set_live(true);
+    wait(&s, "switched on", |s| s.live.then_some(()));
+
+    server.stop();
+    wait(&s, "connection lost", |s| {
+        (!s.live && !s.remote.online()).then_some(())
+    });
+    server.run();
+    wait(&s, "connected again", |s| s.live.then_some(()));
+    bob.lock(&list(&["docs/guide.md"]), &c, no).unwrap();
+    wait(&s, "lock after that", |s| {
+        s.remote
+            .locks
+            .iter()
+            .any(|l| l.path == "docs/guide.md")
+            .then_some(())
+    });
+
+    // Closing the tab ends the listener.
+    let root = alice.cwd().to_path_buf();
+    drop(s);
+    assert!(gk_lore::client::wait_idle(&root, Duration::from_secs(20)));
+}
+
+#[test]
+fn files_that_cannot_be_merged() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let (alice, bob) = server.two_users();
+    let c = CancelToken::new();
+    let no = &mut |_: &Event| {};
+    alice
+        .run(
+            &["repository", "metadata", "set", "unmergeable", ".map,.bin"],
+            &c,
+            no,
+        )
+        .unwrap();
+    write(&bob, "town.map", "x");
+    commit(&bob, &["town.map"], "Town");
+    let paths = list(&["town.map", "docs/guide.md"]);
+    let of = |offline: bool| {
+        let mut v: Vec<String> = bob
+            .unmergeable(&paths, offline)
+            .unwrap()
+            .into_iter()
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(of(false), ["town.map"], "by the list of extensions");
+    // A decision of its own, against the list and back to it.
+    let guide = list(&["docs/guide.md"]);
+    bob.set_unmergeable(&guide, Some(true), &c, no).unwrap();
+    assert_eq!(of(false), ["docs/guide.md", "town.map"]);
+    let staged = bob.status(true).unwrap().1.staged;
+    assert_eq!(
+        kinds(&staged),
+        [("docs/guide.md".to_string(), Kind::Modified)]
+    );
+    bob.set_unmergeable(&list(&["town.map"]), Some(false), &c, no)
+        .unwrap();
+    assert_eq!(of(true), ["docs/guide.md"]);
+    bob.set_unmergeable(&paths, None, &c, no).unwrap();
+    assert_eq!(of(false), ["town.map"]);
+
+    let repo = LoreRepo::open(bob.cwd()).unwrap();
+    let s = LoreSession::open_with(repo, bob.clone(), None, || {});
+    write(&bob, "town.map", "y");
+    let snap = wait(&s, "changes", |s| {
+        (s.remote.online() && s.files.len() == 2).then(|| s.clone())
+    });
+    let marked = loaded("unmergeable", || s.unmergeable(&snap));
+    assert_eq!(marked.iter().collect::<Vec<_>>(), ["town.map"]);
 }

@@ -7,6 +7,7 @@
 mod commit;
 pub mod dialogs;
 mod files;
+pub mod folders;
 mod history;
 mod locks;
 mod sidebar;
@@ -16,6 +17,7 @@ mod statusbar;
 pub(crate) mod tests;
 pub mod tool;
 mod toolbar;
+pub mod workspaces;
 
 use crate::app::{Action, Shared};
 use crate::dialogs::GlobalDialog;
@@ -23,7 +25,9 @@ use crate::keymap::{Act, Keymap};
 use dialogs::LoreDialog;
 use gk_core::MessageKind;
 use gk_lore::{LoreRepo, LoreSession, LoreSnapshot, Refresh};
+use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +56,10 @@ pub struct LoreTab {
     version_ok: bool,
     /// Copies of lore installed when this tab last looked.
     tool_seen: u64,
+    /// What dialogs want from the application.
+    requests: Vec<Action>,
+    /// A new workspace, to be opened in a tab.
+    ready: Arc<Mutex<Option<PathBuf>>>,
 }
 
 /// What the menus, the command palette and the shortcuts can do.
@@ -70,6 +78,11 @@ pub enum LoreCmd {
     AbortMerge,
     Switch(String),
     Login,
+    Folders,
+    Workspaces,
+    NewWorkspace,
+    Verify,
+    FreeSpace,
     CopyHash,
     Terminal,
     Explorer,
@@ -130,6 +143,8 @@ impl LoreTab {
             focused: true,
             version_ok: false,
             tool_seen: tool::installer().installed(),
+            requests: Vec::new(),
+            ready: Arc::default(),
             state,
         };
         tab.files.commit.message = tab.state.commit_message_draft.clone();
@@ -211,6 +226,20 @@ impl LoreTab {
             LoreCmd::AbortMerge => self.dialog = Some(LoreDialog::AbortMerge),
             LoreCmd::Switch(b) => dialogs::switch(&self.session, b),
             LoreCmd::Login => self.login(None, shared),
+            LoreCmd::Folders => {
+                let d = folders::FoldersDialog::new(&self.session, &snap);
+                self.dialog = Some(LoreDialog::Folders(d));
+            }
+            LoreCmd::Workspaces => {
+                let d = workspaces::Workspaces::new(ctx, &self.session);
+                self.dialog = Some(LoreDialog::Workspaces(d));
+            }
+            LoreCmd::NewWorkspace => {
+                let d = workspaces::NewWorkspace::new(&self.root);
+                self.dialog = Some(LoreDialog::NewWorkspace(d));
+            }
+            LoreCmd::Verify => dialogs::verify(&self.session),
+            LoreCmd::FreeSpace => dialogs::free_space(&self.session),
             LoreCmd::CopyHash => match &self.history.selected {
                 Some(h) => ctx.copy_text(h.clone()),
                 None => self.info("Select a revision in History first."),
@@ -258,6 +287,7 @@ impl LoreTab {
         self.focused = focused;
         self.session
             .set_remote_interval(remote_interval(shared.settings.auto_fetch_minutes));
+        self.session.set_live(shared.settings.lore_live);
 
         let installed = tool::installer().installed();
         if std::mem::replace(&mut self.tool_seen, installed) != installed {
@@ -316,6 +346,10 @@ impl LoreTab {
         {
             self.dialog = Some(d);
         }
+        if let Some(p) = self.ready.lock().take() {
+            self.requests.push(Action::OpenRepo(p));
+        }
+        shared.actions.append(&mut self.requests);
     }
 
     /// Commands of the Repository menu; `None` is a separator.
@@ -342,6 +376,17 @@ impl LoreTab {
             ),
             e("Merge…", None, LoreCmd::Merge(None), !merging),
             e("Abort merge…", None, LoreCmd::AbortMerge, merging),
+            None,
+            e("Folders on disk…", None, LoreCmd::Folders, snap.loaded),
+            e("Workspaces…", None, LoreCmd::Workspaces, true),
+            e(
+                "New workspace from this one…",
+                None,
+                LoreCmd::NewWorkspace,
+                snap.loaded && workspaces::possible(self.session.repo()),
+            ),
+            e("Verify repository", None, LoreCmd::Verify, true),
+            e("Free up space", None, LoreCmd::FreeSpace, true),
             None,
             e("Log in to Lore server…", None, LoreCmd::Login, true),
         ]
@@ -539,6 +584,11 @@ fn open_settings(shared: &mut Shared) {
     shared
         .actions
         .push(Action::Global(GlobalDialog::settings()));
+}
+
+/// "" for one, "s" for any other number.
+fn plural(n: usize) -> &'static str {
+    if n == 1 { "" } else { "s" }
 }
 
 /// "3 files" / the single name.

@@ -115,10 +115,15 @@ pub fn sample_snapshot() -> LoreSnapshot {
 }
 
 fn tab_with(root: &Path, snap: LoreSnapshot) -> LoreTab {
+    tab_on(root, snap, "")
+}
+
+/// With more configuration of the working copy.
+fn tab_on(root: &Path, snap: LoreSnapshot, more: &str) -> LoreTab {
     std::fs::create_dir_all(root.join(".lore")).unwrap();
     std::fs::write(
         root.join(".lore/config.toml"),
-        "remote_url = \"lore://127.0.0.1:1\"\n",
+        format!("remote_url = \"lore://127.0.0.1:1\"\n{more}"),
     )
     .unwrap();
     let file = |path: &str, action| RevisionFile {
@@ -186,6 +191,17 @@ impl Ui {
 
     /// Everything painted in the last of a few frames, one text per line.
     fn frames(&mut self, tab: &mut LoreTab) -> String {
+        self.painted(&mut |ui, shared| tab.show(ui, shared))
+    }
+
+    /// The same for a dialog of the application.
+    fn dialog(&mut self, d: &mut dyn crate::dialogs::AppDialog) -> String {
+        self.painted(&mut |ui, shared| {
+            assert!(d.show(ui.ctx(), shared), "closed");
+        })
+    }
+
+    fn painted(&mut self, show: &mut dyn FnMut(&mut egui::Ui, &mut Shared)) -> String {
         let mut out = Vec::new();
         for _ in 0..3 {
             out.clear();
@@ -197,7 +213,7 @@ impl Ui {
                     )),
                     ..Default::default()
                 };
-                let o = ctx.run_ui(input, |ui| tab.show(ui, shared));
+                let o = ctx.run_ui(input, |ui| show(ui, shared));
                 o.shapes.iter().for_each(|s| texts(&s.shape, &mut out));
             });
         }
@@ -458,4 +474,156 @@ fn a_folder_that_is_also_git_opens_by_its_lore_folder() {
     assert_eq!((tab.root, tab.path), (both.clone(), path.clone()));
     assert_eq!(gk_lore::wants_lore(&path), Some(both.clone()));
     assert_eq!(gk_lore::wants_lore(&both), None, "git, as before");
+}
+
+#[test]
+fn a_partial_copy_says_so_and_stays_safe() {
+    let mut ui = Ui::new("partial");
+    let root = ui.root.clone();
+    let mut snap = sample_snapshot();
+    snap.view = Arc::new(gk_lore::View::Folders(gk_lore::Folders::of(&["maps"])));
+    let mut tab = tab_with(&root, snap.clone());
+    has(&ui.frames(&mut tab), &["Partial copy"]);
+    let t = folders::describe(&snap.view);
+    assert_eq!(t, "Only these folders are on disk:\n    maps");
+
+    // Lore refuses while something is staged, and the dialog says it before.
+    ui.exec(&mut tab, LoreCmd::Folders);
+    let t = ui.frames(&mut tab);
+    has(&t, &["Folders on disk", "Only these folders", "Everything"]);
+    has(&t, &["Files are staged"]);
+    assert!(!t.contains("The rules in"));
+
+    // A changed file outside the new choice.
+    let mut files = (*snap.files).clone();
+    files.staged.clear();
+    files.unstaged.retain(|f| f.path == "src/gone.txt");
+    snap.files = Arc::new(files);
+    let mut tab = tab_with(&root, snap.clone());
+    ui.exec(&mut tab, LoreCmd::Folders);
+    has(
+        &ui.frames(&mut tab),
+        &["would leave the disk", "src/gone.txt"],
+    );
+
+    // Lore would take a deleted folder as "with everything in it".
+    let mut gone = entry("maps", Action::Delete, false);
+    gone.dir = true;
+    let mut files = (*snap.files).clone();
+    files.unstaged = vec![gone];
+    snap.files = Arc::new(files);
+    let mut tab = tab_with(&root, snap.clone());
+    ui.exec(&mut tab, LoreCmd::StageAll);
+    has(&ui.frames(&mut tab), &["maps not staged"]);
+    snap.view = Arc::default();
+    let mut tab = tab_with(&root, snap);
+    ui.exec(&mut tab, LoreCmd::StageAll);
+    let t = ui.frames(&mut tab);
+    assert!(!t.contains("not staged") && !t.contains("Partial copy"));
+}
+
+#[test]
+fn staging_many_deletions_asks() {
+    let mut ui = Ui::new("deletions");
+    let root = ui.root.clone();
+    let mut snap = sample_snapshot();
+    let files = |n: usize| {
+        Arc::new(Files {
+            staged: Vec::new(),
+            unstaged: (0..n)
+                .map(|i| entry(&format!("src/{i:03}.txt"), Action::Delete, false))
+                .collect(),
+        })
+    };
+    snap.files = files(49);
+    let mut tab = tab_with(&root, snap.clone());
+    ui.exec(&mut tab, LoreCmd::StageAll);
+    assert!(tab.dialog.is_none());
+    snap.files = files(50);
+    let mut tab = tab_with(&root, snap);
+    ui.exec(&mut tab, LoreCmd::StageAll);
+    has(
+        &ui.frames(&mut tab),
+        &["50 files are missing", "deleted for everybody"],
+    );
+}
+
+#[test]
+fn workspaces_need_a_shared_store() {
+    let mut ui = Ui::new("workspaces");
+    let root = ui.root.join("own");
+    let offered = |tab: &LoreTab| {
+        let snap = tab.session.snapshot();
+        let menu = tab.repository_menu(&snap);
+        let e = menu
+            .iter()
+            .flatten()
+            .find(|e| e.cmd == LoreCmd::NewWorkspace);
+        e.unwrap().enabled
+    };
+    let mut tab = sample_tab(&root);
+    assert!(!offered(&tab));
+    ui.exec(&mut tab, LoreCmd::Workspaces);
+    let t = ui.frames(&mut tab);
+    has(&t, &["its own .lore folder", "need a shared store"]);
+    assert!(!t.contains("New workspace…"));
+
+    let root = ui.root.join("shared");
+    let store = "[shared_store_to_use]\nuse_shared_store = true\n";
+    let mut tab = tab_on(&root, sample_snapshot(), store);
+    assert!(offered(&tab));
+    let plan = gk_lore::CopyPlan {
+        shares: true,
+        filesystem: "ReFS".into(),
+        size: 3 << 30,
+        files: 74_576,
+        available: 10 << 30,
+        reason: String::new(),
+    };
+    let mut show = |plan| {
+        let d = workspaces::planned(&root, plan);
+        tab.dialog = Some(LoreDialog::NewWorkspace(d));
+        ui.frames(&mut tab)
+    };
+    let t = show(Ok(plan.clone()));
+    has(&t, &["shared-2", "on ReFS", "it takes seconds"]);
+    assert!(!t.contains("full copy"));
+    let copies = gk_lore::CopyPlan {
+        shares: false,
+        filesystem: "NTFS".into(),
+        reason: "NTFS cannot clone blocks.".into(),
+        ..plan
+    };
+    let t = show(Ok(copies.clone()));
+    has(
+        &t,
+        &["Files cannot be shared here: NTFS cannot clone blocks."],
+    );
+    has(&t, &["Make a full copy: 74576 files, 3.0 GiB", "10.0 GiB"]);
+    let t = show(Ok(gk_lore::CopyPlan {
+        available: 1 << 30,
+        ..copies
+    }));
+    has(&t, &["not enough free space"]);
+    has(&show(Err("no such volume".into())), &["no such volume"]);
+}
+
+#[test]
+fn deleting_a_workspace_names_what_is_lost() {
+    let mut ui = Ui::new("delete-workspace");
+    let root = ui.root.join("town");
+    let mut ask = |changes: &[&str], unpushed| {
+        let mut d = workspaces::delete_question(&root, changes, unpushed);
+        std::thread::sleep(Duration::from_millis(100));
+        ui.dialog(&mut d)
+    };
+    let t = ask(&["maps/town.map"], Some(2));
+    has(&t, &["town", "1 uncommitted file would be lost"]);
+    has(
+        &t,
+        &["maps/town.map", "2 revisions are", "cannot be undone"],
+    );
+    let t = ask(&[], Some(0));
+    has(&t, &["no uncommitted changes", "all on the server"]);
+    has(&ask(&[], None), &["The server does not answer"]);
 }

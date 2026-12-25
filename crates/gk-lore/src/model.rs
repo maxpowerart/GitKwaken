@@ -2,7 +2,8 @@
 
 use crate::event::{Event, flag_of, int_of, str_of};
 use gk_status::{Conflict, Kind};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 /// A missing revision is written as 64 zeros.
 pub fn hash_or_none(h: &str) -> Option<String> {
@@ -424,6 +425,145 @@ impl Lock {
         path.strip_prefix(self.path.as_str())
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
     }
+}
+
+/// An entry of a folder in a revision.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TreeNode {
+    /// From the top of the repository.
+    pub path: String,
+    pub dir: bool,
+    /// Of a folder: of everything in it.
+    pub size: u64,
+}
+
+impl TreeNode {
+    /// What `repository dump` lists directly below `parent`.
+    pub fn from_events(ev: &[Event], parent: &str) -> Vec<TreeNode> {
+        let mut v: Vec<TreeNode> = ev
+            .iter()
+            .filter(|e| e.is("repositoryStateDumpNode"))
+            .map(|e| TreeNode {
+                path: e.str("name").trim_end_matches('/').into(),
+                dir: e.str("name").ends_with('/'),
+                size: e.int("size").max(0) as u64,
+            })
+            .filter(|n| match n.path.rsplit_once('/') {
+                Some((p, _)) => p == parent,
+                None => parent.is_empty(),
+            })
+            .collect();
+        v.sort_by_cached_key(|n| (!n.dir, n.path.to_lowercase()));
+        v
+    }
+}
+
+/// A working copy known to a store: Lore's instance, a workspace in the UI.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Instance {
+    pub path: PathBuf,
+    pub branch: String,
+    pub revision: Option<String>,
+    /// Its folder is gone, or holds something else now.
+    pub stale: bool,
+}
+
+impl Instance {
+    pub fn from_events(ev: &[Event]) -> Vec<Instance> {
+        ev.iter()
+            .filter(|e| e.is("repositoryInstance"))
+            .map(|e| Instance {
+                path: e.str("path").into(),
+                branch: e.str("branchName").into(),
+                revision: hash_or_none(e.str("revision")),
+                stale: e.flag("stale"),
+            })
+            .collect()
+    }
+}
+
+/// What a new workspace costs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CopyPlan {
+    /// The files share their data blocks with the source.
+    pub shares: bool,
+    pub filesystem: String,
+    pub size: u64,
+    pub files: u64,
+    /// Free space on the target volume.
+    pub available: u64,
+    /// Why nothing can be shared.
+    pub reason: String,
+}
+
+impl CopyPlan {
+    pub fn from_events(ev: &[Event]) -> Option<Self> {
+        let e = ev.iter().find(|e| e.is("repositoryInstanceCloneBegin"))?;
+        let size = |k: &str| e.int(k).max(0) as u64;
+        Some(Self {
+            shares: e.str("method") == "sharesBlocks",
+            filesystem: e.str("filesystem").into(),
+            size: size("size"),
+            files: size("fileCount"),
+            available: size("availableSize"),
+            reason: e.str("reason").into(),
+        })
+    }
+}
+
+/// Something that happened on the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Notice {
+    /// The server reports from now on.
+    Listening,
+    /// Revisions or branches came or went.
+    Branches,
+    Locks,
+}
+
+impl Notice {
+    pub fn from_event(e: &Event) -> Option<Self> {
+        Some(match e.tag.as_str() {
+            "notificationSubscribed" => Notice::Listening,
+            "notificationBranchPushed"
+            | "notificationBranchCreated"
+            | "notificationBranchDeleted" => Notice::Branches,
+            "notificationResourceLocked" | "notificationResourceUnlocked" => Notice::Locks,
+            _ => return None,
+        })
+    }
+}
+
+/// Paths Lore says cannot be merged.
+pub fn unmergeable(ev: &[Event]) -> HashSet<String> {
+    ev.iter()
+        .filter(|e| e.is("fileUnmergeable") && e.flag("unmergeable"))
+        .map(|e| e.str("path").replace('\\', "/"))
+        .collect()
+}
+
+/// The default shared store of `server` in the output of `shared-store info`.
+pub fn shared_store(ev: &[Event], server: &str) -> Option<PathBuf> {
+    let host = |u: &str| {
+        u.rsplit("://")
+            .next()
+            .unwrap_or(u)
+            .trim_end_matches('/')
+            .to_string()
+    };
+    let e = ev.iter().find(|e| e.is("sharedStoreInfo"))?;
+    let list = |k: &str| {
+        e.data
+            .get(k)
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default()
+    };
+    let urls = list("remoteUrls");
+    let i = urls
+        .iter()
+        .position(|u| u.as_str().is_some_and(|u| host(u) == host(server)))?;
+    Some(list("paths").get(i)?.as_str()?.replace('\\', "/").into())
 }
 
 /// Display names of user ids (`authUserInfo` events).

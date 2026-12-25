@@ -76,6 +76,7 @@ fn main() {
             .set_level(rfd::MessageLevel::Error)
             .show();
     }
+    gk_lore::client::stop_listening();
     // Nothing staged: a package manager already installed the update (pacman).
     let applied = match staged.lock().take() {
         Some(p) => gk_update::apply_on_exit(&p).is_ok(),

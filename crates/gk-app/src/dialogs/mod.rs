@@ -28,6 +28,7 @@ use gk_core::Snapshot;
 use std::path::PathBuf;
 
 pub use global::CloneJob;
+pub(crate) use global::{check_folder_name, folder_picker};
 
 /// Askpass environment for git processes the app starts outside a tab
 /// (clone). Call once at startup with `GkApp::askpass_env()`.
@@ -441,6 +442,9 @@ impl GlobalDialog {
         Self::new(global::CloneRepo::new())
     }
     pub fn clone_login(d: global::CloneLogin) -> Self {
+        Self::new(d)
+    }
+    pub fn lore_workspace(d: crate::lore::workspaces::Change) -> Self {
         Self::new(d)
     }
     pub fn init_repo() -> Self {

@@ -1,7 +1,9 @@
 //! Dialogs of a Lore tab, and the operations they start.
 
 use super::LoreTab;
+use super::folders::FoldersDialog;
 use super::signin::{SignIn, Step};
+use super::workspaces::{self, NewWorkspace, Workspaces};
 use crate::dialogs::common::{Outcome, check_branch_name, error, hint, modal, warning};
 use egui::{Context, RichText, Ui};
 use gk_core::MessageKind;
@@ -27,6 +29,13 @@ pub enum LoreDialog {
     /// Unlocking files that may belong to somebody else.
     Unlock(Vec<(String, String)>),
     Login(SignIn),
+    Folders(FoldersDialog),
+    Workspaces(Workspaces),
+    NewWorkspace(NewWorkspace),
+    /// Workspaces whose folders are gone.
+    Forget(Vec<std::path::PathBuf>),
+    /// Staging everything would delete many files.
+    StageDeletions(Vec<String>),
     /// Downloading the lore version GitKwaken was tested with.
     Tool,
 }
@@ -50,6 +59,20 @@ pub fn switch(s: &LoreSession, branch: String) {
         Refresh::ALL,
         move |l, c, e| l.switch_branch(&branch, c, e).map(|_| String::new()),
     );
+}
+
+pub fn verify(s: &LoreSession) {
+    s.run_op("Verify repository", Refresh::default(), |l, c, e| {
+        l.verify(c, e)
+            .map(|_| "Verified: the data of this revision is complete.".to_string())
+    });
+}
+
+pub fn free_space(s: &LoreSession) {
+    s.run_op("Free up space", Refresh::default(), |l, c, e| {
+        l.collect_garbage(c, e)
+            .map(|_| "Removed data that is no longer needed from the local store.".to_string())
+    });
 }
 
 pub fn lock(s: &LoreSession, paths: Vec<String>) {
@@ -92,7 +115,7 @@ pub fn ask_unlock(tab: &mut LoreTab, snap: &LoreSnapshot, paths: Vec<String>) {
     }
 }
 
-fn file_list(ui: &mut Ui, files: impl IntoIterator<Item = String>) {
+pub fn file_list(ui: &mut Ui, files: impl IntoIterator<Item = String>) {
     egui::ScrollArea::vertical()
         .max_height(160.0)
         .show(ui, |ui| {
@@ -348,6 +371,37 @@ impl LoreDialog {
                 );
                 if out == Outcome::Ok {
                     super::commit::commit(&tab.session, &mut tab.files.commit);
+                }
+                out
+            }
+            LoreDialog::Folders(d) => d.show(ctx, s, snap),
+            LoreDialog::NewWorkspace(d) => d.show(ctx, tab, snap),
+            LoreDialog::Workspaces(d) => return d.show(ctx, tab),
+            LoreDialog::Forget(gone) => workspaces::forget(ctx, s, gone),
+            LoreDialog::StageDeletions(files) => {
+                let (out, ()) = modal(
+                    ctx,
+                    "lore-stage-deletions",
+                    "Stage all",
+                    520.0,
+                    "Stage all",
+                    |ui, ctl| {
+                        ctl.enter_ok = false;
+                        ui.label(format!(
+                            "{} files are missing on disk and would be staged as deleted:",
+                            files.len()
+                        ));
+                        file_list(ui, files.iter().cloned());
+                        warning(
+                            ui,
+                            "Committed and pushed, they are deleted for everybody. If you never \
+                             had them here, for example because lore cloned only some files with \
+                             --root-file, do not stage them.",
+                        );
+                    },
+                );
+                if out == Outcome::Ok {
+                    super::files::stage_everything(tab, snap);
                 }
                 out
             }

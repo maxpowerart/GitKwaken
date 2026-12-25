@@ -109,7 +109,25 @@ impl FilesState {
     }
 }
 
-pub fn stage_all(tab: &LoreTab, snap: &LoreSnapshot) {
+/// So many deleted files are more likely a copy without them than a decision.
+const MANY_DELETIONS: usize = 50;
+
+pub fn stage_all(tab: &mut LoreTab, snap: &LoreSnapshot) {
+    let gone: Vec<String> = snap
+        .files
+        .unstaged
+        .iter()
+        .filter(|f| f.action == gk_lore::Action::Delete)
+        .map(|f| f.path.clone())
+        .collect();
+    if gone.len() >= MANY_DELETIONS {
+        tab.dialog = Some(LoreDialog::StageDeletions(gone));
+    } else {
+        stage_everything(tab, snap);
+    }
+}
+
+pub fn stage_everything(tab: &LoreTab, snap: &LoreSnapshot) {
     // Lore refuses files with conflicts; those are resolved, not staged.
     let paths: Vec<String> = snap
         .files
@@ -118,7 +136,7 @@ pub fn stage_all(tab: &LoreTab, snap: &LoreSnapshot) {
         .filter(|f| !f.unresolved)
         .map(|f| f.path.clone())
         .collect();
-    stage(tab, paths, "Stage all".into());
+    stage(tab, snap, paths, "Stage all".into());
 }
 
 pub fn unstage_all(tab: &LoreTab, snap: &LoreSnapshot) {
@@ -126,7 +144,30 @@ pub fn unstage_all(tab: &LoreTab, snap: &LoreSnapshot) {
     unstage(tab, paths, "Unstage all".into());
 }
 
-fn stage(tab: &LoreTab, paths: Vec<String>, label: String) {
+/// Takes the folders out of `paths` that are gone from a copy with only some
+/// folders. Lore would delete everything in them, also what this copy never
+/// had on disk.
+fn unsafe_folders(snap: &LoreSnapshot, paths: &mut Vec<String>) -> Vec<String> {
+    if !snap.view.is_partial() {
+        return Vec::new();
+    }
+    let gone = |p: &String| {
+        let f = &snap.files.unstaged;
+        f.binary_search_by(|f| f.path.cmp(p))
+            .is_ok_and(|i| f[i].dir && f[i].action == gk_lore::Action::Delete)
+    };
+    paths.extract_if(.., |p| gone(p)).collect()
+}
+
+fn stage(tab: &LoreTab, snap: &LoreSnapshot, mut paths: Vec<String>, label: String) {
+    let folders = unsafe_folders(snap, &mut paths);
+    if !folders.is_empty() {
+        tab.info(format!(
+            "{} not staged: this copy has only some folders on disk, and deleting a whole \
+             folder would also delete the files in it that are not here.",
+            folders.join(", ")
+        ));
+    }
     if !paths.is_empty() {
         tab.session.run_op(label, Refresh::FILES, move |l, c, e| {
             l.stage(&paths, c, e).map(|_| String::new())
@@ -438,7 +479,7 @@ fn handle(ui: &Ui, tab: &mut LoreTab, snap: &LoreSnapshot, side: Side, ev: Ev) {
                     ));
                 }
                 let label = format!("Stage {}", what(&paths));
-                stage(tab, paths, label);
+                stage(tab, snap, paths, label);
             }
         },
         Ev::All => match side {

@@ -160,6 +160,34 @@ if want clone; then
     && ok clone || bad clone "no working copy, or it did not open"
 fi
 
+# ---------------------------------------------------------------- only some folders
+if want folders; then
+  project parts
+  mkdir -p "$WORK/parts/clones"
+  run l-clone-folders parts/ann status
+  c="$WORK/parts/clones/parts"
+  [ "$(ls "$c")" = src ] && grep -q "use_shared_store = true" "$c/.lore/config.toml" \
+    && ok clone-folders || bad clone-folders "$(ls -a "$c"; cat "$c/.lore/config.toml")"
+  run l-folders parts/ann status
+  [ "$(ls "$WORK/parts/ann")" = src ] && [[ "$(lj parts/ann --offline status --scan)" != *repositoryStatusFile* ]] \
+    && ok folders || bad folders "$(ls -a "$WORK/parts/ann"; lj parts/ann --offline status --scan)"
+fi
+
+# ---------------------------------------------------------------- workspaces
+if want workspace; then
+  project spaces
+  l spaces clone --use-shared-store --identity "Cleo <cleo@example.com>" "lore://127.0.0.1:$PORT/spaces" "$W/spaces/cleo" >> "$WORK/spaces.log"
+  run l-workspace spaces/cleo status
+  [ -f "$WORK/spaces/cleo-2/docs/guide.md" ] && [ "$(lj spaces/cleo repository instance list | grep -c '"repositoryInstance"')" = 2 ] \
+    && grep -q cleo-2 "$WORK/cfg-l-workspace/settings.toml" \
+    && ok workspace-new || bad workspace-new "$(lj spaces/cleo repository instance list)"
+  printf 'speed = 3\n' > "$WORK/spaces/cleo-2/src/player.txt"
+  run l-workspace-delete spaces/cleo-2 status
+  [ ! -e "$WORK/spaces/cleo-2" ] && [ -f "$WORK/spaces/cleo/docs/guide.md" ] \
+    && [ "$(lj spaces/cleo repository instance list | grep -c '"repositoryInstance"')" = 1 ] \
+    && ok workspace-delete || bad workspace-delete "$(lj spaces/cleo repository instance list)"
+fi
+
 # ---------------------------------------------------------------- commit, push, discard
 if want commit-push; then
   project commit

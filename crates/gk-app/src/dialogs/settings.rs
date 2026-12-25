@@ -264,6 +264,8 @@ impl SettingsDialog {
         dst.git_path = (!gp.is_empty()).then(|| gp.into());
         let lp = self.lore_path.trim();
         dst.lore_path = (!lp.is_empty()).then(|| lp.into());
+        dst.lore_connections = src.lore_connections;
+        dst.lore_live = src.lore_live;
     }
 }
 
@@ -610,6 +612,18 @@ impl AppDialog for SettingsDialog {
                                         {
                                             self.lore_path = p.display().to_string();
                                         }
+                                    });
+                                    ui.end_row();
+                                    ui.label("Lore server:");
+                                    ui.vertical(|ui| {
+                                        ui.checkbox(&mut d.lore_live, "Show pushes and locks of others at once")
+                                            .on_hover_text("Keeps a connection to the server open for each Lore tab. Off: the server is asked as often as Auto fetch says.");
+                                        ui.horizontal(|ui| {
+                                            ui.label("Connections per transfer:");
+                                            ui.add(egui::DragValue::new(&mut d.lore_connections).range(1..=gk_lore::client::MAX_CONNECTIONS));
+                                        })
+                                        .response
+                                        .on_hover_text("More may help on a slow or distant connection, and load the server more.");
                                     });
                                     ui.end_row();
                                     ui.label("Updates:");

@@ -60,17 +60,33 @@ impl Output {
 
 /// Shared flag used to cancel a running command.
 #[derive(Clone, Default, Debug)]
-pub struct CancelToken(Arc<AtomicBool>);
+pub struct CancelToken(Arc<Flags>);
+
+#[derive(Default, Debug)]
+struct Flags {
+    cancelled: AtomicBool,
+    ends_with_app: AtomicBool,
+}
 
 impl CancelToken {
     pub fn new() -> Self {
         Self::default()
     }
+    /// For commands without an end of their own: on Windows they never
+    /// outlive this process, however it ends. Elsewhere cancel them on exit.
+    pub fn ending_with_app() -> Self {
+        let c = Self::default();
+        c.0.ends_with_app.store(true, Ordering::SeqCst);
+        c
+    }
     pub fn cancel(&self) {
-        self.0.store(true, Ordering::SeqCst);
+        self.0.cancelled.store(true, Ordering::SeqCst);
     }
     pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
+        self.0.cancelled.load(Ordering::SeqCst)
+    }
+    fn ends_with_app(&self) -> bool {
+        self.0.ends_with_app.load(Ordering::SeqCst)
     }
 }
 
@@ -409,7 +425,7 @@ pub fn run_command_streaming(
             cmd.get_program().display()
         )
     })?;
-    let job = job::Job::assign(&child);
+    let job = job::Job::assign(&child, cancel.ends_with_app());
     if let Some(data) = stdin {
         let mut pipe = child.stdin.take().expect("stdin piped");
         let data = data.to_vec();

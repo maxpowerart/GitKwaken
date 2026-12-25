@@ -53,6 +53,18 @@ pub fn show(ui: &mut egui::Ui, tab: &mut LoreTab, snap: &LoreSnapshot, shared: &
                         r.on_hover_text(e);
                     }
                 }
+                if snap.view.is_partial() {
+                    let r = ui
+                        .add(egui::Button::new("Partial copy").small())
+                        .on_hover_text(format!(
+                            "{}\nThe rest is only in the repository. Click to change.",
+                            super::folders::describe(&snap.view)
+                        ));
+                    if r.clicked() && tab.dialog.is_none() {
+                        let d = super::folders::FoldersDialog::new(&tab.session, snap);
+                        tab.dialog = Some(super::LoreDialog::Folders(d));
+                    }
+                }
                 if snap.info.merging() {
                     ui.label(RichText::new("Merging").strong().color(p.conflict));
                 }

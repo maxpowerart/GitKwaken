@@ -16,12 +16,15 @@ pub mod patch;
 pub mod repo;
 pub mod session;
 pub mod tool;
+pub mod view;
+pub mod volume;
 
-pub use client::{Lore, LoreError, Side};
+pub use client::{CloneOptions, Lore, LoreError, Side};
 pub use event::Event;
 pub use model::{
-    Action, Branch, FileEntry, Files, GitOrigin, Lock, Revision, RevisionDetails, RevisionFile,
-    StatusInfo,
+    Action, Branch, CopyPlan, FileEntry, Files, GitOrigin, Instance, Lock, Notice, Revision,
+    RevisionDetails, RevisionFile, StatusInfo, TreeNode,
 };
-pub use repo::{LoreRepo, find_lore_dir, is_lore_url, wants_lore};
+pub use repo::{LoreRepo, Store, find_lore_dir, is_lore_url, wants_lore};
 pub use session::{LoreSession, LoreSnapshot, LoreTarget, Refresh, RemoteInfo};
+pub use view::{Folders, View};

@@ -18,6 +18,8 @@ pub enum Action {
     /// Asks for a folder, then opens it.
     OpenRepoDialog,
     CloseTab(usize),
+    /// Closes the tab of this folder, if there is one.
+    CloseTabAt(PathBuf),
     SelectTab(usize),
     Global(dialogs::GlobalDialog),
     /// Re-applies theme and fonts after settings changed.
@@ -209,6 +211,16 @@ impl GkApp {
         }
     }
 
+    fn close_tab(&mut self, i: usize) {
+        if i < self.tabs.len() {
+            let mut t = self.tabs.remove(i);
+            t.save_state();
+            if self.active >= self.tabs.len() {
+                self.active = self.tabs.len().saturating_sub(1);
+            }
+        }
+    }
+
     fn handle_actions(&mut self, ctx: &egui::Context) {
         for a in std::mem::take(&mut self.actions) {
             match a {
@@ -221,13 +233,14 @@ impl GkApp {
                         self.open_repo(ctx, p);
                     }
                 }
-                Action::CloseTab(i) => {
-                    if i < self.tabs.len() {
-                        let mut t = self.tabs.remove(i);
-                        t.save_state();
-                        if self.active >= self.tabs.len() {
-                            self.active = self.tabs.len().saturating_sub(1);
-                        }
+                Action::CloseTab(i) => self.close_tab(i),
+                Action::CloseTabAt(p) => {
+                    let at = |t: &Tab| match t {
+                        Tab::Lore(t) => same_path(&t.root, &p),
+                        Tab::Git(t) => same_path(&t.path, &p),
+                    };
+                    if let Some(i) = self.tabs.iter().position(at) {
+                        self.close_tab(i);
                     }
                 }
                 Action::SelectTab(i) => self.active = i.min(self.tabs.len().saturating_sub(1)),

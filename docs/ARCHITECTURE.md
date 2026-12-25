@@ -185,6 +185,15 @@ opened; `.git` wins.
   branches, locks: on open, after operations, on request and every "auto fetch" interval) and one
   for write operations. A server that is down therefore never delays the status. Diffs and
   revision details load lazily, as in `Session`.
+- `gk_lore::View` is what `.lore/view` says: everything, some folders with exceptions, or rules
+  that are not shown as folders. The folder tree (`lore/folders.rs`) reads each folder with
+  `repository dump` when it is opened; before a clone it reads a temporary `clone --bare`, which
+  has the tree but no files. Lore's `clone --root-file` is not used: nothing in such a copy says
+  that it is partial, and `status` reports every other file as deleted. For the same reason
+  "Stage all" asks first when it would stage 50 or more deletions.
+- Workspaces (`lore/workspaces.rs`) are Lore's instances. `instance clone --dry-run --allow-copy`
+  tells what a new one costs; moving and deleting run from the parent folder, after the tab is
+  closed and `gk_lore::client::wait_idle` saw the last command there end.
 - `gk_lore::tool` decides which program runs (`GITKWAKEN_LORE`, Settings, own copy, `PATH`) and
   names the one release that may be downloaded, with its SHA-256. `gk_update::install_files`
   downloads and verifies it; the folder appears complete or not at all.
