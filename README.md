@@ -273,14 +273,18 @@ transparent.
 ## Lore repositories
 
 A folder with a `.lore` folder opens as a Lore working copy. GitKwaken runs the `lore` command
-line tool for it: install version 0.16 or newer from its
-[releases](https://github.com/EpicGames/lore/releases) and put it on `PATH`, or set
-`GITKWAKEN_LORE` to its full path. Lore is young and changes its output; a version newer than
-the tested one works with a note.
+line tool for it, and offers to download it when there is none: version 0.16.0 from its
+[releases](https://github.com/EpicGames/lore/releases), checked against a SHA-256 compiled into
+GitKwaken, into GitKwaken's settings folder (`tools`). It uses, in this order, the program named in
+Settings › General, its own copy, and `lore` from `PATH`. Lore is young and changes its output;
+another version than the tested one works with a note. The download exists for 64-bit Windows and
+Linux on x86-64; Lore's Linux build needs glibc 2.39 or newer.
 
+- **Login**: when a server wants one, GitKwaken opens the login page in the browser, shows the code
+  to compare, and then continues with the push, sync, clone or lock that needed it.
 - **What works**: File Status (stage, unstage, discard, commit, merge conflicts with mine /
   theirs / mark resolved), sync, push, history of any branch with revision numbers, details and
-  text diffs, create / switch / merge branches, clone, browser login, locks. History imported
+  text diffs, create / switch / merge branches, clone, locks. History imported
   from git shows its original dates (metadata `git-date`).
 - **Locks only inform.** Lore lets everybody commit and push a locked file. GitKwaken shows who
   holds a lock, and asks before you commit a file somebody else has locked. A server without
@@ -351,6 +355,10 @@ MIT). Release packages ship all notices in `THIRD-PARTY-LICENSES.txt`, generated
 [`scripts/third-party-licenses.ps1`](scripts/third-party-licenses.ps1). Builds with a bundled
 MinGit (`-BundleGit`) also contain Git for Windows under the GNU GPL v2 with its own license
 files; its source is at <https://github.com/git-for-windows/git>.
+
+The [Lore](https://github.com/EpicGames/lore) command line tool (MIT, Copyright (c) 2026 Epic
+Games, Inc.) is not part of GitKwaken. When you let GitKwaken download it, Lore's `LICENSE.txt` and
+`THIRD-PARTY-NOTICES.txt` are kept next to it.
 
 ### Trademarks
 

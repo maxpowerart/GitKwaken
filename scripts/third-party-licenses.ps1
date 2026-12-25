@@ -62,6 +62,9 @@ $exe = if ($windows) { 'gitkwaken.exe' } else { 'gitkwaken' }
 [void]$sb.AppendLine('  distribute this software is granted. This software is provided "as is" without')
 [void]$sb.AppendLine('  express or implied warranty, and with no claim as to its suitability for any')
 [void]$sb.AppendLine('  purpose."), themes base16-ocean, InspiredGitHub and Solarized (MIT).')
+[void]$sb.AppendLine('Not contained, but downloaded on request for Lore repositories: the lore command line')
+[void]$sb.AppendLine('tool (https://github.com/EpicGames/lore, MIT, Copyright (c) 2026 Epic Games, Inc.);')
+[void]$sb.AppendLine('its licence files are saved next to it.')
 if ($windows) {
   [void]$sb.AppendLine('Optional builds with a bundled MinGit (packaging/build-release.ps1 -BundleGit) also')
   [void]$sb.AppendLine('ship Git for Windows under the GNU GPL v2 with its own license files in git\;')

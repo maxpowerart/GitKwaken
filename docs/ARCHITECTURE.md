@@ -185,10 +185,17 @@ opened; `.git` wins.
   branches, locks: on open, after operations, on request and every "auto fetch" interval) and one
   for write operations. A server that is down therefore never delays the status. Diffs and
   revision details load lazily, as in `Session`.
+- `gk_lore::tool` decides which program runs (`GITKWAKEN_LORE`, Settings, own copy, `PATH`) and
+  names the one release that may be downloaded, with its SHA-256. `gk_update::install_files`
+  downloads and verifies it; the folder appears complete or not at all.
+- An operation refused for want of a login is parked (`LoreSnapshot::waits_for_login`); the login
+  dialog runs `lore login --no-browser`, opens the page itself, and `login_finished` runs the
+  operation again, once. Operations are therefore `FnMut` and must not repeat finished steps.
 - Tests: recorded output in `crates/gk-lore/tests/fixtures`, `crates/gk-lore/tests/server.rs` and
   `scripts/run-e2e-lore.sh` against a real server on 127.0.0.1. `scripts/fetch-lore.sh` downloads
   the tools into `target/lore-bin`; without them these tests are skipped, and
-  `GITKWAKEN_REQUIRE_LORE=1` (CI) makes that a failure.
+  `GITKWAKEN_REQUIRE_LORE=1` (CI) makes that a failure. The login runs against a small OpenID
+  provider of the tests (`crates/gk-lore/tests/issuer`).
 
 ## Rendering
 
