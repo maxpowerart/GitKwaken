@@ -70,6 +70,7 @@ pub fn show(ui: &mut Ui, tab: &mut LoreTab, snap: &LoreSnapshot, shared: &mut Sh
         state,
         session,
         dialog,
+        ops,
         ..
     } = tab;
     let cb = &mut files.commit;
@@ -87,10 +88,11 @@ pub fn show(ui: &mut Ui, tab: &mut LoreTab, snap: &LoreSnapshot, shared: &mut Sh
         }
     }
     let merging = snap.info.merging();
-    if !merging {
+    let applied = ops.message(snap);
+    if !merging && applied.is_none() {
         cb.merge_offered = false;
     } else if !std::mem::replace(&mut cb.merge_offered, true) && cb.message.trim().is_empty() {
-        cb.message = format!("Merge into {}", snap.info.branch);
+        cb.message = applied.unwrap_or_else(|| format!("Merge into {}", snap.info.branch));
     }
     let push = cb
         .push
@@ -174,7 +176,13 @@ pub fn show(ui: &mut Ui, tab: &mut LoreTab, snap: &LoreSnapshot, shared: &mut Sh
             want = (want || r.clicked()) && why.is_empty();
         });
     });
-    if want {
+    if want
+        && snap.unfinished()
+        && !gk_lore::revisions::in_missing_folders(&session.repo().root, &snap.files).is_empty()
+    {
+        let text = gk_lore::revisions::MISSING_FOLDERS;
+        session.push_message(gk_core::MessageKind::Error, text);
+    } else if want {
         match locked_by_others(snap) {
             v if v.is_empty() => commit(session, cb),
             v => *dialog = Some(LoreDialog::CommitLocked(v)),

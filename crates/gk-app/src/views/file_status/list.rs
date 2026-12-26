@@ -1168,6 +1168,18 @@ fn lore_menu(ui: &mut Ui, c: &ListCtx, targets: &[String], lock_of: LockOf, out:
         if ui.button("Show in Explorer").clicked() {
             emit(ui, Ev::Reveal(p.clone()));
         }
+        // A new file has none.
+        let known = kind_of(c, p).is_some_and(|e| !matches!(e.kind, Kind::Untracked | Kind::Added));
+        ui.add_enabled_ui(known, |ui| {
+            let history = shortcut_button(&ctx, "File history".into(), Act::FileHistory);
+            if ui.add(history).clicked() {
+                emit(ui, Ev::History(p.clone()));
+            }
+            let blame = shortcut_button(&ctx, "Blame".into(), Act::FileBlame);
+            if ui.add(blame).clicked() {
+                emit(ui, Ev::Blame(p.clone()));
+            }
+        });
     }
     let copy = if n == 1 { "Copy path" } else { "Copy paths" };
     if ui.button(copy).clicked() {

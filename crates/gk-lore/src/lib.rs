@@ -14,6 +14,7 @@ pub mod event;
 pub mod model;
 pub mod patch;
 pub mod repo;
+pub mod revisions;
 pub mod session;
 pub mod tool;
 pub mod view;
@@ -26,5 +27,6 @@ pub use model::{
     RevisionDetails, RevisionFile, StatusInfo, TreeNode,
 };
 pub use repo::{LoreRepo, Store, find_lore_dir, is_lore_url, wants_lore};
+pub use revisions::{Apply, BisectStep, FileRevision, LineRun, Origin};
 pub use session::{LoreSession, LoreSnapshot, LoreTarget, Refresh, RemoteInfo};
 pub use view::{Folders, View};

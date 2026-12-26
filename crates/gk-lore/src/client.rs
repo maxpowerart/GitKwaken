@@ -410,7 +410,7 @@ impl Lore {
 
     /// Runs `args` on `paths` (relative to the root) through a targets file,
     /// so their number does not matter.
-    fn run_on(
+    pub(crate) fn run_on(
         &self,
         args: &[&str],
         paths: &[String],
@@ -660,25 +660,6 @@ impl Lore {
         }
         args.extend(["--", name]);
         Ok(conflicts(&self.run(&args, c, e)?))
-    }
-
-    pub fn resolve(
-        &self,
-        paths: &[String],
-        side: Side,
-        c: &CancelToken,
-        e: OnEvent<'_>,
-    ) -> Result<()> {
-        let args: &[&str] = match side {
-            Side::Mine => &["branch", "merge", "resolve", "mine"],
-            Side::Theirs => &["branch", "merge", "resolve", "theirs"],
-            Side::AsIs => &["branch", "merge", "resolve"],
-        };
-        self.run_on(args, paths, c, e).map(drop)
-    }
-
-    pub fn abort_merge(&self, c: &CancelToken, e: OnEvent<'_>) -> Result<()> {
-        self.run(&["branch", "merge", "abort"], c, e).map(drop)
     }
 
     // ----- locks -----

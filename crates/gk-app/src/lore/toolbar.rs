@@ -122,13 +122,16 @@ pub fn show(ui: &mut Ui, tab: &mut LoreTab, snap: &LoreSnapshot, shared: &mut Sh
         });
     if let Some(c) = cmd {
         // The menu disables these; a toolbar button says why instead.
-        if snap.info.merging()
+        if snap.unfinished()
             && matches!(
                 c,
                 LoreCmd::Sync | LoreCmd::Push | LoreCmd::Merge(_) | LoreCmd::NewBranch
             )
         {
-            tab.info("A merge is in progress: commit or abort it first.");
+            tab.info(format!(
+                "A {} is in progress: commit or abort it first.",
+                tab.ops.unfinished(snap)
+            ));
         } else {
             tab.exec(&ui.ctx().clone(), c, shared);
         }

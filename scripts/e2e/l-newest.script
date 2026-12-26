@@ -1,0 +1,7 @@
+# The working copy is on an older revision: the banner leads back.
+wait 4000
+shot $OUT/older.png
+click 1334 120
+wait 4000
+shot $OUT/newest.png
+exit

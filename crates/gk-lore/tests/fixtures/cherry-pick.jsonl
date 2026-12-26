@@ -1,0 +1,18 @@
+{"tagName":"cherryPickStartBegin","data":{"branch":"e726318bbc3fd75ac8733a7e030cc35b","revision":"02221bfadb1d8cacfa51b10b0fb76593bce1891315091192e08b1ca3761bacee","revisionNumber":14}}
+{"tagName":"revisionSyncProgress","data":{"fileUpdate":0,"fileUpdateTotal":1,"fileDelete":0,"fileDeleteTotal":0,"fileAutomerge":0,"fileConflict":0,"bytesUpdate":0,"bytesUpdateTotal":2,"discoveryComplete":true}}
+{"tagName":"revisionSyncFile","data":{"path":"m.txt","size":2,"action":"add","flagFile":1}}
+{"tagName":"revisionSyncProgress","data":{"fileUpdate":1,"fileUpdateTotal":1,"fileDelete":0,"fileDeleteTotal":0,"fileAutomerge":0,"fileConflict":0,"bytesUpdate":2,"bytesUpdateTotal":2,"discoveryComplete":true}}
+{"tagName":"revisionSyncProgress","data":{"fileUpdate":1,"fileUpdateTotal":1,"fileDelete":0,"fileDeleteTotal":0,"fileAutomerge":0,"fileConflict":0,"bytesUpdate":2,"bytesUpdateTotal":2,"discoveryComplete":true}}
+{"tagName":"revisionSyncProgress","data":{"fileUpdate":1,"fileUpdateTotal":1,"fileDelete":0,"fileDeleteTotal":0,"fileAutomerge":0,"fileConflict":0,"bytesUpdate":2,"bytesUpdateTotal":2,"discoveryComplete":true}}
+{"tagName":"cherryPickStartEnd","data":{"stats":{"fileUpdate":1,"fileUpdateTotal":1,"fileDelete":0,"fileDeleteTotal":0,"fileAutomerge":0,"fileConflict":0,"bytesUpdate":2,"bytesUpdateTotal":2,"discoveryComplete":true},"signature":"6b450ee89a77bfb1251a091669548b20430ace8c0d592ff6d068b983de243ebd","hasConflicts":0}}
+{"tagName":"revisionCommitBegin","data":{"unused":0}}
+{"tagName":"revisionCommitProgress","data":{"count":{"directoryCount":1,"directoryTotal":1,"fileCount":0,"fileTotal":1,"directoryDeleteCount":0,"fileModifyCount":0,"fileDeleteCount":0,"bytesTransferred":0,"bytesTotal":2,"discoveryComplete":true}}}
+{"tagName":"revisionCommitEnd","data":{"count":{"directoryCount":1,"directoryTotal":1,"fileCount":1,"fileTotal":1,"directoryDeleteCount":0,"fileModifyCount":1,"fileDeleteCount":0,"bytesTransferred":2,"bytesTotal":2,"discoveryComplete":true}}}
+{"tagName":"revisionCommitRevision","data":{"repository":"01a2af83f7c076c6888bd9012814c96e","branch":"e726318bbc3fd75ac8733a7e030cc35b","revision":"f11ac200159fefc6dd0229ca3ed19d419ca2ca3b8e361938091fa3eda17d5da3","revisionNumber":14,"parent":"5b63bb20044e6e29f8123ca29704c05c6cf97dfacb2015d3176ebf72fb5eacc6","parentOther":"0000000000000000000000000000000000000000000000000000000000000000"}}
+{"tagName":"metadata","data":{"key":"cherry-picked-from","value":{"tagName":"hash","data":"02221bfadb1d8cacfa51b10b0fb76593bce1891315091192e08b1ca3761bacee"}}}
+{"tagName":"metadata","data":{"key":"branch","value":{"tagName":"context","data":"e726318bbc3fd75ac8733a7e030cc35b"}}}
+{"tagName":"metadata","data":{"key":"timestamp","value":{"tagName":"numeric","data":1798241073169}}}
+{"tagName":"metadata","data":{"key":"message","value":{"tagName":"string","data":"Side m"}}}
+{"tagName":"metadata","data":{"key":"created-by","value":{"tagName":"string","data":"Ann <ann@example.com>"}}}
+{"tagName":"metadata","data":{"key":"committed-by","value":{"tagName":"string","data":"Ann <ann@example.com>"}}}
+{"tagName":"complete","data":{"status":0,"error":{"errorCode":0,"message":"","traceLocations":[]}}}

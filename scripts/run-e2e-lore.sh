@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # End-to-end UI tests for Lore working copies, against a real Lore server on
 # 127.0.0.1: clone, stage and commit, push, sync, branches, merge with a
-# conflict, locks, history, login, download of lore, working without the
+# conflict, locks, history, file history, revert, bisect, login, download of
+# lore, working without the
 # server. Drives the real app
 # through scripted input (GK_DX11_INPUT_SCRIPT) and checks the working copies
 # with the lore command line tool.
@@ -269,6 +270,46 @@ if want history; then
   project history
   run l-history history/ann history
   [ -s "$OUT/history.png" ] && ok history || bad history "no screenshot"
+fi
+
+# ---------------------------------------------------------------- history of a file, blame
+if want file-history; then
+  project filehistory
+  printf 'speed = 3\njump = 2\n' > "$WORK/filehistory/ann/src/player.txt"
+  run l-file-history filehistory/ann status
+  [ -s "$OUT/file-history.png" ] && [ -s "$OUT/blame.png" ] \
+    && ok file-history || bad file-history "no screenshot"
+fi
+
+# ---------------------------------------------------------------- revert with a conflict
+if want revert; then
+  project revert
+  printf 'speed = 7\njump = 2\n' > "$WORK/revert/ann/src/player.txt"
+  { l revert/ann stage --scan src && l revert/ann commit "Main speed"; } >> "$WORK/revert.log"
+  run l-revert revert/ann history
+  [[ "$(lj revert/ann --offline status)" == *'"flagConflictUnresolved":true'* ]] \
+    && ok revert-conflict || bad revert-conflict "$(lj revert/ann --offline status)"
+  run l-revert-abort revert/ann status
+  [ "$(file revert/ann src/player.txt)" = "speed = 7 jump = 2 " ] && [ "$(number revert/ann)" = 4 ] \
+    && [ -f "$WORK/revert/ann/maps/forest.map" ] \
+    && [[ "$(lj revert/ann --offline status --scan)" != *repositoryStatusFile* ]] \
+    && ok revert-abort || bad revert-abort "$(file revert/ann src/player.txt) / $(message revert/ann)"
+  run l-revert-commit revert/ann history
+  [ "$(number revert/ann)" = 5 ] && [[ "$(message revert/ann)" == *"Take the guide back"* ]] \
+    && [[ "$(file revert/ann docs/guide.md)" != *Play* ]] \
+    && ok revert || bad revert "$(message revert/ann)"
+fi
+
+# ---------------------------------------------------------------- compare, bisect
+if want bisect; then
+  project bisect
+  run l-bisect bisect/ann history
+  at() { lj bisect/ann --offline status | grep -o '"revisionNumber":[0-9]*' | head -1 | cut -d: -f2; }
+  [ "$(at)" = 2 ] && ok bisect || bad bisect "on #$(at)"
+  run l-newest bisect/ann history
+  [ "$(at)" = 3 ] && ok bisect-back || bad bisect-back "on #$(at)"
+  run l-bisect-end bisect/ann history
+  [ "$(at)" = 3 ] && [ -s "$OUT/bisect-end.png" ] && ok bisect-end || bad bisect-end "on #$(at)"
 fi
 
 # ---------------------------------------------------------------- download of lore

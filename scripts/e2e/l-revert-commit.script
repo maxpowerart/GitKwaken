@@ -1,0 +1,14 @@
+# Revert the third revision, with an own message.
+wait 4000
+rclick 600 195
+wait 600
+click 640 266
+wait 800
+key A ctrl
+type Take the guide back
+wait 300
+shot $OUT/revert-message.png
+key Enter ctrl
+wait 5000
+shot $OUT/reverted.png
+exit

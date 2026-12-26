@@ -1,0 +1,12 @@
+# Revert the second revision from the menu of the history: a conflict.
+wait 4000
+rclick 600 217
+wait 600
+shot $OUT/revision-menu.png
+click 640 288
+wait 800
+shot $OUT/revert-dialog.png
+key Enter ctrl
+wait 5000
+shot $OUT/revert-conflict.png
+exit

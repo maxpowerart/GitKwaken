@@ -65,8 +65,13 @@ pub fn show(ui: &mut egui::Ui, tab: &mut LoreTab, snap: &LoreSnapshot, shared: &
                         tab.dialog = Some(super::LoreDialog::Folders(d));
                     }
                 }
-                if snap.info.merging() {
-                    ui.label(RichText::new("Merging").strong().color(p.conflict));
+                if snap.unfinished() {
+                    let text = if snap.info.merging() {
+                        "Merging"
+                    } else {
+                        "Not finished"
+                    };
+                    ui.label(RichText::new(text).strong().color(p.conflict));
                 }
                 ui.separator();
                 if let Some(op) = &snap.op {
