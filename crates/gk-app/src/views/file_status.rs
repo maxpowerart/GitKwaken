@@ -796,7 +796,7 @@ fn handle(ui: &Ui, tab: &mut RepoTab, snap: &Snapshot, shared: &mut Shared, side
             crate::views::diff::open_external(&session, &target, shared);
         }
         // Only offered in Lore repositories.
-        Ev::Lock(_) | Ev::Unlock(_) => {}
+        Ev::Lock(_) | Ev::Unlock(_) | Ev::Dependencies(_) => {}
         Ev::MergeTool(p) => match shared.settings.external_merge_tool.clone() {
             Some(tool) if !tool.command.trim().is_empty() => {
                 tab.status

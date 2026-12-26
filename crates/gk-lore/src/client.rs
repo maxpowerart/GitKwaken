@@ -133,7 +133,8 @@ impl LoreError {
                  ask somebody who may unprotect the branch."
             }
             code::NOT_AUTHORIZED if at("Not permitted to change branch protection") => {
-                "The server allows it to administrators and to users with the right set-protected."
+                "The server allows it to whoever made the repository, to administrators and to \
+                 users with the right set-protected."
             }
             code::DELETE_PROTECTED => "Unprotect it first.",
             code::BRANCH_ADVANCED => "Sync first, then push again.",

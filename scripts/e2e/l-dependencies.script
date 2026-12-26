@@ -1,0 +1,39 @@
+# Dependencies of a file: add one, commit it, then keep only what is needed.
+wait 4000
+key P ctrl shift
+wait 400
+type File dependencies
+wait 600
+key Enter
+wait 800
+click 440 124
+wait 200
+type maps/town.map
+wait 200
+key Enter
+wait 4000
+shot $OUT/dependencies-none.png
+click 509 239
+wait 200
+type src/player.txt
+wait 200
+key Enter
+wait 6000
+shot $OUT/dependencies-added.png
+click 428 181
+wait 200
+type What the town needs
+wait 300
+click 684 181
+wait 6000
+shot $OUT/dependencies-committed.png
+click 998 125
+wait 4000
+shot $OUT/keep-dialog.png
+click 484 512
+wait 3000
+shot $OUT/keep-found.png
+click 853 623
+wait 6000
+shot $OUT/keep-applied.png
+exit

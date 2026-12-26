@@ -236,6 +236,41 @@ if want branch; then
     && ok branch-merge || bad branch-merge "$(message branch/ann)"
 fi
 
+if want tools; then
+  project tools
+  a="$WORK/tools/ann"
+  {
+    l tools/ann branch create feature/trees
+    printf 'trees\n' > "$a/maps/trees.txt"
+    printf 'speed = 9\njump = 2\n' > "$a/src/player.txt"
+    l tools/ann stage --scan maps src && l tools/ann commit "Trees" && l tools/ann push
+    l tools/ann branch switch main
+    printf 'speed = 7\njump = 2\n' > "$a/src/player.txt"
+    l tools/ann stage --scan src && l tools/ann commit "Main speed"
+  } >> "$WORK/tools.log"
+  run l-branch-tools tools/ann status
+  l tools/bob push > /dev/null
+  [[ "$(lj tools/bob --remote branch metadata get --branch=main protect)" == *'"data":true'* ]] \
+    && [ "$(number tools/bob --remote)" = 3 ] \
+    && ok branch-protect || bad branch-protect "$(number tools/bob --remote)"
+  [[ "$(lj tools/bob --remote branch list)" != *feature/trees* ]] \
+    && ok branch-archive || bad branch-archive "$(lj tools/bob --remote branch list)"
+  run l-reset tools/ann history
+  [ "$(number tools/ann --offline)" = 3 ] && [ "$(file tools/ann src/player.txt)" = "speed = 2 jump = 2 " ] \
+    && ok branch-reset || bad branch-reset "$(number tools/ann --offline) $(file tools/ann src/player.txt)"
+fi
+
+if want dependencies; then
+  project needs
+  run l-dependencies needs/ann status
+  [[ "$(lj needs/ann file dependency list maps/town.map)" == *src/player.txt* ]] \
+    && [[ "$(message needs/ann --offline)" == *"What the town needs"* ]] \
+    && ok dependencies || bad dependencies "$(message needs/ann --offline)"
+  [ "$(cd "$WORK/needs/ann" && find . -name .lore -prune -o -type f -print | sort | tr '\n' ' ')" = "./maps/town.map ./src/player.txt " ] \
+    && [[ "$(lj needs/ann --offline status --scan)" != *repositoryStatusFile* ]] \
+    && ok keep-files || bad keep-files "$(ls -R "$WORK/needs/ann")"
+fi
+
 if want conflict; then
   project conflict
   a="$WORK/conflict/ann"

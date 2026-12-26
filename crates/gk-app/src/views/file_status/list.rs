@@ -68,6 +68,8 @@ pub enum Ev {
     /// Lore: take or give back the locks of these files.
     Lock(Vec<String>),
     Unlock(Vec<String>),
+    /// Lore: show what this file needs and what needs it.
+    Dependencies(String),
 }
 
 /// Status filter chips: (bit, code, label). A mask of 0 shows everything.
@@ -1162,6 +1164,9 @@ fn lore_menu(ui: &mut Ui, c: &ListCtx, targets: &[String], lock_of: LockOf, out:
     }
     ui.separator();
     if let [p] = targets {
+        if ui.button("File dependencies…").clicked() {
+            emit(ui, Ev::Dependencies(p.clone()));
+        }
         if ui.button("Open file").clicked() {
             emit(ui, Ev::Open(p.clone()));
         }

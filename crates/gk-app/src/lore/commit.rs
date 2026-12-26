@@ -154,6 +154,8 @@ pub fn show(ui: &mut Ui, tab: &mut LoreTab, snap: &LoreSnapshot, shared: &mut Sh
                 "Committing"
             } else if unresolved > 0 {
                 "Resolve the conflicts first"
+            } else if gk_lore::dependencies::only_dependencies_staged(&snap.info, &snap.files) {
+                "Only changed dependencies are staged: commit them in File dependencies"
             } else if staged == 0 && !merging {
                 "Nothing staged"
             } else if cb.message.trim().is_empty() {

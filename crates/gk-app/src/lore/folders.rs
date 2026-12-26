@@ -408,6 +408,7 @@ impl FoldersDialog {
 pub fn describe(v: &View) -> String {
     match v {
         View::All => String::new(),
+        View::Rules(_) if let Some(k) = gk_lore::KeptFiles::of(v) => super::keep::describe(&k),
         View::Rules(_) => "Only the files chosen by the rules in .lore/view are on disk.".into(),
         View::Folders(f) => {
             let all: Vec<&str> = f.chosen().collect();

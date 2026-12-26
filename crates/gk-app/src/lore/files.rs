@@ -506,6 +506,10 @@ fn handle(ui: &Ui, tab: &mut LoreTab, snap: &LoreSnapshot, side: Side, ev: Ev) {
         Ev::MergeEditor(p) => tab.info(format!(
             "{p} has conflicts: edit it, then right click › Mark resolved, or take mine or theirs."
         )),
+        Ev::Dependencies(p) => {
+            tab.dependencies.open(p);
+            tab.view = super::LoreView::Dependencies;
+        }
         Ev::Lock(paths) => dialogs::lock(&tab.session, paths),
         Ev::Unlock(paths) => dialogs::ask_unlock(tab, snap, paths),
         // Keyboard shortcuts of git-only actions.

@@ -304,6 +304,7 @@ fn revisions(
     if let Some(row) = select.and_then(|t| rows.get(t)) {
         st.selected = Some(history[*row].hash.clone());
     }
+    let mut reset = false;
     if let Some(r) = st
         .selected
         .as_ref()
@@ -323,7 +324,36 @@ fn revisions(
                     ui.close();
                 }
             }
+            if !snap.history_query.remote {
+                ui.separator();
+                let q = &snap.history_query;
+                let branch = q.branch.as_ref().unwrap_or(&snap.info.branch);
+                let label = format!("Reset {branch} to this revision…");
+                let newest = history.first().is_some_and(|n| n.hash == r.hash);
+                if ui.add_enabled(!newest, egui::Button::new(label)).clicked() {
+                    reset = true;
+                    ui.close();
+                }
+            }
         });
+    }
+    if reset {
+        ask_reset(tab, snap);
+    }
+}
+
+/// Asks before the shown branch ends at the selected revision.
+pub fn ask_reset(tab: &mut LoreTab, snap: &LoreSnapshot) {
+    let q = &snap.history_query;
+    let target = tab
+        .history
+        .selected
+        .as_ref()
+        .and_then(|h| snap.history.iter().find(|r| &r.hash == h));
+    if let Some(r) = target.filter(|_| !q.remote) {
+        let branch = q.branch.as_ref().unwrap_or(&snap.info.branch).clone();
+        let d = super::branches::Reset::new(branch, r.clone());
+        tab.dialog = Some(super::LoreDialog::Reset(d));
     }
 }
 
@@ -397,7 +427,7 @@ fn details(ui: &mut Ui, tab: &mut LoreTab, snap: &LoreSnapshot, shared: &mut Sha
 
 /// The diff view tells targets apart by git object ids; the first 40 digits
 /// of a revision's hash do as well.
-fn id_of(hash: &str) -> Option<ObjectId> {
+pub(super) fn id_of(hash: &str) -> Option<ObjectId> {
     ObjectId::from_hex(hash.get(..40)?.as_bytes()).ok()
 }
 
