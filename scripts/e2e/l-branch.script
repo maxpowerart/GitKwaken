@@ -1,0 +1,15 @@
+# Create a branch (switches to it).
+wait 4000
+key P ctrl shift
+wait 400
+type New branch
+wait 200
+key Enter
+wait 600
+type feature/trees
+wait 300
+shot $OUT/branch-dialog.png
+key Enter
+wait 4000
+shot $OUT/branch.png
+exit

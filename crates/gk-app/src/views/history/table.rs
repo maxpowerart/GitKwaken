@@ -106,6 +106,20 @@ pub fn layout_columns(left: f32, right: f32, graph_w: f32, cols: &Columns) -> Co
 /// Paints the column header and handles separator dragging. Returns the
 /// header's height.
 pub fn header(ui: &mut Ui, id: Id, cols: &mut Columns, rects: &ColRects, with_graph: bool) -> f32 {
+    let first = if with_graph { "Graph" } else { "" };
+    let titles = [first, "Description", "Date", "Author", "Commit"];
+    header_titled(ui, id, cols, rects, titles)
+}
+
+/// [`header`] with other column titles; an empty first one means that there
+/// is no leading (graph) column.
+pub fn header_titled(
+    ui: &mut Ui,
+    id: Id,
+    cols: &mut Columns,
+    rects: &ColRects,
+    titles: [&str; 5],
+) -> f32 {
     let h = ui.spacing().interact_size.y;
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
     let p = ui.painter_at(rect);
@@ -130,13 +144,13 @@ pub fn header(ui: &mut Ui, id: Id, cols: &mut Columns, rects: &ColRects, with_gr
                 );
         }
     };
-    if with_graph {
-        title(rects.graph, "Graph");
+    if !titles[0].is_empty() {
+        title(rects.graph, titles[0]);
     }
-    title(rects.desc, "Description");
-    title(rects.date, "Date");
-    title(rects.author, "Author");
-    title(rects.commit, "Commit");
+    title(rects.desc, titles[1]);
+    title(rects.date, titles[2]);
+    title(rects.author, titles[3]);
+    title(rects.commit, titles[4]);
 
     // Draggable separators: (x, which); 3 is the graph/description edge.
     let seps = [
@@ -146,7 +160,7 @@ pub fn header(ui: &mut Ui, id: Id, cols: &mut Columns, rects: &ColRects, with_gr
         (rects.graph.max, 3),
     ];
     for (x, which) in seps {
-        if which == 3 && !with_graph {
+        if which == 3 && titles[0].is_empty() {
             continue;
         }
         let r = Rect::from_x_y_ranges(Rangef::new(x - 3.0, x + 3.0), rect.y_range());

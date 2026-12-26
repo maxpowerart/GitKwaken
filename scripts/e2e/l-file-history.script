@@ -1,0 +1,15 @@
+# File menu: history of the file; from there blame with the changed line.
+wait 4000
+rclick 300 259
+wait 600
+shot $OUT/file-menu.png
+click 340 472
+wait 3000
+shot $OUT/file-history.png
+rclick 600 195
+wait 600
+shot $OUT/file-history-menu.png
+click 677 309
+wait 3000
+shot $OUT/blame.png
+exit

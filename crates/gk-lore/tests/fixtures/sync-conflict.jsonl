@@ -1,0 +1,21 @@
+{"tagName":"revisionSyncTarget","data":{"remote":"lore://127.0.0.1:42337","repository":"01a2aed3026e70429314d1cc27ae5069","branch":"e726318bbc3fd75ac8733a7e030cc35b","branchName":"main","sourceRevision":"b6c00ece2d120052832e0e772c225a97fcf40f3a249dd43c731d338f482ca443","sourceRevisionNumber":3,"targetRevision":"7c93671854261d0e851214efb82989581594f48595e02392e01a7fc28ab1c78c","targetRevisionNumber":3,"isLatest":1,"local":0,"remoteAvailable":1,"remoteAuthorized":1,"remoteUnauthenticated":0}}
+{"tagName":"log","data":{"level":"info","category":0,"timestamp":1798229397983,"location":"lore_revision::revision::sync","message":"Remote and local branch have diverged, performing merge"}}
+{"tagName":"filterExclude","data":{"reason":1,"path":"assets"}}
+{"tagName":"filterExclude","data":{"reason":1,"path":"assets"}}
+{"tagName":"filterExclude","data":{"reason":1,"path":"src"}}
+{"tagName":"filterExclude","data":{"reason":1,"path":"src"}}
+{"tagName":"filterExclude","data":{"reason":1,"path":"new dir"}}
+{"tagName":"filterExclude","data":{"reason":1,"path":"new dir"}}
+{"tagName":"filterExclude","data":{"reason":1,"path":"docs/renamed.txt"}}
+{"tagName":"filterExclude","data":{"reason":1,"path":"docs/renamed.txt"}}
+{"tagName":"log","data":{"level":"info","category":0,"timestamp":1798229397995,"location":"lore_revision::branch::merge","message":"Starting merge of branch e726318bbc3fd75ac8733a7e030cc35b revision 7c93671854261d0e851214efb82989581594f48595e02392e01a7fc28ab1c78c"}}
+{"tagName":"branchMergeStartBegin","data":{"branch":"e726318bbc3fd75ac8733a7e030cc35b","revision":"7c93671854261d0e851214efb82989581594f48595e02392e01a7fc28ab1c78c","revisionNumber":3}}
+{"tagName":"revisionSyncProgress","data":{"fileUpdate":0,"fileUpdateTotal":0,"fileDelete":0,"fileDeleteTotal":0,"fileAutomerge":0,"fileConflict":0,"bytesUpdate":0,"bytesUpdateTotal":0,"discoveryComplete":true}}
+{"tagName":"revisionSyncProgress","data":{"fileUpdate":0,"fileUpdateTotal":0,"fileDelete":0,"fileDeleteTotal":0,"fileAutomerge":0,"fileConflict":0,"bytesUpdate":0,"bytesUpdateTotal":0,"discoveryComplete":true}}
+{"tagName":"revisionSyncFile","data":{"path":"docs/guide.md","size":20,"action":"keep","flagFile":1}}
+{"tagName":"revisionSyncProgress","data":{"fileUpdate":0,"fileUpdateTotal":0,"fileDelete":0,"fileDeleteTotal":0,"fileAutomerge":0,"fileConflict":1,"bytesUpdate":0,"bytesUpdateTotal":0,"discoveryComplete":true}}
+{"tagName":"revisionSyncProgress","data":{"fileUpdate":0,"fileUpdateTotal":0,"fileDelete":0,"fileDeleteTotal":0,"fileAutomerge":0,"fileConflict":1,"bytesUpdate":0,"bytesUpdateTotal":0,"discoveryComplete":true}}
+{"tagName":"branchMergeStartEnd","data":{"stats":{"fileUpdate":0,"fileUpdateTotal":0,"fileDelete":0,"fileDeleteTotal":0,"fileAutomerge":0,"fileConflict":1,"bytesUpdate":0,"bytesUpdateTotal":0,"discoveryComplete":true},"signature":"8982b8e476ea37dde40a3f259e3b84f48e8f74925fc98e5cea69288f6d9f1947","hasConflicts":1}}
+{"tagName":"branchMergeConflictFile","data":{"path":"docs/guide.md"}}
+{"tagName":"revisionSyncRevision","data":{"branch":"e726318bbc3fd75ac8733a7e030cc35b","revision":"8982b8e476ea37dde40a3f259e3b84f48e8f74925fc98e5cea69288f6d9f1947","revisionNumber":0,"flagMerge":true,"flagConflict":true}}
+{"tagName":"complete","data":{"status":0,"error":{"errorCode":0,"message":"","traceLocations":[]}}}

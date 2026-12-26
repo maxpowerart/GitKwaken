@@ -49,6 +49,8 @@ SourceTree parity, roughly grouped the way SourceTree does it:
 - **Advanced**: submodules, worktrees, git-flow, LFS, bisect, sparse checkout, clean, repository
   optimization, archive export, built-in git console with a log of every executed command,
   command palette.
+- **Lore repositories**: open, clone and work with [Lore](https://github.com/EpicGames/lore)
+  working copies next to git ones, see [below](#lore-repositories).
 - **Layout**: SourceTree's window: menu bar (File, Edit, View, Repository, Actions, Tools, Help)
   that is also the title bar on Windows, repository tabs, large-icon toolbar, sidebar with
   WORKSPACE (File Status, History, Search), PINNED branches, then branches, tags, remotes,
@@ -268,6 +270,67 @@ raster logo `assets/logo.png` with
 into a rounded square (8/256 margin, 52/240 corner radius) and everything around it becomes
 transparent.
 
+## Lore repositories
+
+A folder with a `.lore` folder opens as a Lore working copy. GitKwaken runs the `lore` command
+line tool for it, and offers to download it when there is none: version 0.16.0 from its
+[releases](https://github.com/EpicGames/lore/releases), checked against a SHA-256 compiled into
+GitKwaken, into GitKwaken's settings folder (`tools`). It uses, in this order, the program named in
+Settings › General, its own copy, and `lore` from `PATH`. Lore is young and changes its output;
+another version than the tested one works with a note. The download exists for 64-bit Windows and
+Linux on x86-64; Lore's Linux build needs glibc 2.39 or newer.
+
+- **Login**: when a server wants one, GitKwaken opens the login page in the browser, shows the code
+  to compare, and then continues with the push, sync, clone or lock that needed it.
+- **What works**: File Status (stage, unstage, discard, commit, merge conflicts with mine /
+  theirs / mark resolved), sync, push, history of any branch with revision numbers, details and
+  text diffs, create / switch / merge branches, clone, locks. History imported
+  from git shows its original dates (metadata `git-date`).
+- **Revisions**: file history and blame (also of the uncommitted lines), comparison of any two
+  revisions, revert, cherry-pick, and a bisect that takes you to the revision to test. Conflicts
+  wait in File Status. "Restore this revision" makes a new revision with the old files, and Lore
+  puts it on the server at once. The message can be changed only on the newest revision, and only
+  before it is pushed.
+- **Branches**: compare two of them, reset one to an older revision, protect it on the server, or
+  archive it. Lore cannot bring back an archived branch. A server without login lets everybody
+  protect and unprotect a branch; one with a login takes that only from whoever made the
+  repository, an administrator, or somebody with the right `set-protected`.
+- **File dependencies**: Repository › "File dependencies…" shows which files a file needs and which
+  need it, and changes that. "Keep only some files…" and the clone dialog leave just the chosen
+  files and what they need on disk. Lore does not notice new files in such a copy; bring whole
+  folders back to add some.
+- **Only some folders**: the clone dialog lists the repository's folders with their sizes, and
+  Repository › "Folders on disk…" changes the choice later. The status bar then says "Partial
+  copy". Files that are not on disk are not reported as deleted. Deleting a whole folder in such a
+  copy would also delete its files that are not on disk, so GitKwaken stages the deleted files and
+  never the folder.
+- **Shared store**: clones of one server can keep the downloaded data in one place (clone dialog).
+  Such a clone can have more **workspaces** (Repository › "Workspaces…", Lore calls them
+  instances): on a volume that shares data between files (ReFS / Dev Drive, Btrfs, XFS, APFS) a new
+  one takes seconds and almost no space. Elsewhere, such as on NTFS, GitKwaken says so and offers
+  a full copy with its size. Workspaces can be opened, moved and deleted there.
+- **Upkeep**: Repository › "Verify repository" and "Free up space".
+- **Connections**: Settings › General sets the connections of a transfer (1 to 10). The default is
+  Lore's own, 1; more made no reliable difference against a server on the same machine.
+- **Locks only inform.** Lore lets everybody commit and push a locked file. GitKwaken shows who
+  holds a lock, and asks before you commit a file somebody else has locked. A server without
+  login cannot tell who that is.
+- **Files that cannot be merged** have a crossed-out merge icon in the file lists; its tooltip says
+  what decided it: the file itself, or the repository's list of extensions. The file menu
+  (Merging) changes that for a file, which stages it. When you change such a file, a row above the
+  commit box says who else has locked it, or offers to lock it when nobody has.
+- **News from the server**: pushes and locks of others show up at once, over a connection each
+  Lore tab keeps open (Settings › General). Without it the server is asked as often as Auto fetch
+  says.
+- **Staging** is per file: Lore commits a staged file as it is on disk at that moment. New folders
+  that are empty or hold only ignored files are not listed.
+- **Without the server**, status, staging and commits still work; contents of old revisions may
+  have to be downloaded.
+- **Not there (yet)**: adding files to an existing revision, staging of hunks, the merge editor,
+  image previews, links and layers, creating a repository.
+- A folder that is both a git and a Lore working copy opens as git; File › "Open the Lore working
+  copy of this folder" opens the other side.
+
 ## Keyboard shortcuts
 
 | Shortcut | Action |
@@ -290,6 +353,7 @@ A Cargo workspace; the GUI crate is thin and everything git-related is testable 
 | `gk-graph` | Commit-graph layout: date-ordered topological sort and lane assignment on dense `u32` indices. |
 | `gk-diff` | Display diffs, intra-line highlighting, partial patches and line-level stage / unstage / discard. |
 | `gk-core` | Repository model and orchestration: refs, history, diffs, operations, and the background `Session` the UI talks to. |
+| `gk-lore` | Lore repositories: runs the `lore` command line tool, reads its JSON events, and has a background session of its own. |
 | `gk-settings` | Persistent app settings and per-repository UI state (TOML in `%APPDATA%\GitKwaken`). |
 | `gk-askpass` | Credential / passphrase / host-key prompts from git and ssh routed to the GUI over loopback. |
 | `gk-dx11` | Runs an egui app in a native window rendered with Direct3D 11 (eframe fallback elsewhere). |
@@ -325,6 +389,10 @@ MIT). Release packages ship all notices in `THIRD-PARTY-LICENSES.txt`, generated
 [`scripts/third-party-licenses.ps1`](scripts/third-party-licenses.ps1). Builds with a bundled
 MinGit (`-BundleGit`) also contain Git for Windows under the GNU GPL v2 with its own license
 files; its source is at <https://github.com/git-for-windows/git>.
+
+The [Lore](https://github.com/EpicGames/lore) command line tool (MIT, Copyright (c) 2026 Epic
+Games, Inc.) is not part of GitKwaken. When you let GitKwaken download it, Lore's `LICENSE.txt` and
+`THIRD-PARTY-NOTICES.txt` are kept next to it.
 
 ### Trademarks
 

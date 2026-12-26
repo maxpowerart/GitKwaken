@@ -1,0 +1,8 @@
+# Download, then the tab works: stage the changed file.
+wait 3000
+click 340 164
+wait 6000
+click 502 231
+wait 1500
+shot $OUT/download-done.png
+exit

@@ -1,0 +1,13 @@
+# The server is down: status and commit still work.
+wait 8000
+click 300 259
+wait 300
+key Space
+wait 2500
+click 800 800
+type Made offline
+wait 200
+key Enter ctrl
+wait 6000
+shot $OUT/offline.png
+exit

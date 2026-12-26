@@ -1,0 +1,8 @@
+# A changed file that cannot be merged and that nobody has locked: the row
+# above the commit box offers to lock it.
+wait 5000
+shot $OUT/unmergeable-offer.png
+click 1291 730
+wait 3500
+shot $OUT/unmergeable-locked.png
+exit

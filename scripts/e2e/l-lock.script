@@ -1,0 +1,9 @@
+# File menu: Lock.
+wait 4000
+rclick 300 259
+wait 500
+shot $OUT/lock-menu.png
+click 340 330
+wait 3500
+shot $OUT/lock.png
+exit

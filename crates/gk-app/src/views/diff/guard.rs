@@ -60,6 +60,10 @@ impl SizeGuard {
         self.allowed = Some(target.clone());
     }
 
+    pub fn is_allowed(&self, target: &DiffTarget) -> bool {
+        self.allowed.as_ref() == Some(target)
+    }
+
     pub fn check(
         &mut self,
         ctx: &egui::Context,

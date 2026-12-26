@@ -1,0 +1,8 @@
+{"tagName":"metadata","data":{"key":"id","value":{"tagName":"binary","data":"5yYxi7w/11rIczp+AwzDWw=="}}}
+{"tagName":"metadata","data":{"key":"name","value":{"tagName":"string","data":"main"}}}
+{"tagName":"metadata","data":{"key":"category","value":{"tagName":"string","data":""}}}
+{"tagName":"metadata","data":{"key":"creator","value":{"tagName":"string","data":"<unknown>"}}}
+{"tagName":"metadata","data":{"key":"created","value":{"tagName":"numeric","data":1798241368653}}}
+{"tagName":"metadata","data":{"key":"protect","value":{"tagName":"boolean","data":true}}}
+{"tagName":"branchProtect","data":{"name":"main"}}
+{"tagName":"complete","data":{"status":0,"error":{"errorCode":0,"message":"","traceLocations":[]}}}

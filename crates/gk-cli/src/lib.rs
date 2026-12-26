@@ -60,17 +60,33 @@ impl Output {
 
 /// Shared flag used to cancel a running command.
 #[derive(Clone, Default, Debug)]
-pub struct CancelToken(Arc<AtomicBool>);
+pub struct CancelToken(Arc<Flags>);
+
+#[derive(Default, Debug)]
+struct Flags {
+    cancelled: AtomicBool,
+    ends_with_app: AtomicBool,
+}
 
 impl CancelToken {
     pub fn new() -> Self {
         Self::default()
     }
+    /// For commands without an end of their own: on Windows they never
+    /// outlive this process, however it ends. Elsewhere cancel them on exit.
+    pub fn ending_with_app() -> Self {
+        let c = Self::default();
+        c.0.ends_with_app.store(true, Ordering::SeqCst);
+        c
+    }
     pub fn cancel(&self) {
-        self.0.store(true, Ordering::SeqCst);
+        self.0.cancelled.store(true, Ordering::SeqCst);
     }
     pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
+        self.0.cancelled.load(Ordering::SeqCst)
+    }
+    fn ends_with_app(&self) -> bool {
+        self.0.ends_with_app.load(Ordering::SeqCst)
     }
 }
 
@@ -212,90 +228,11 @@ impl Git {
         cancel: &CancelToken,
         mut on_line: impl FnMut(Line) + Send,
     ) -> Result<Output> {
-        // Already cancelled: don't start. A fast command (local fetch) could
-        // otherwise finish before the loop below ever looks at the token.
-        if cancel.is_cancelled() {
-            return Err(anyhow!("cancelled"));
-        }
-        let started = Instant::now();
         let mut cmd = self.command(args);
-        cmd.stdin(if stdin.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-        let mut child = cmd
-            .spawn()
-            .with_context(|| format!("failed to start git ({})", self.exe.display()))?;
-        let job = job::Job::assign(&child);
-        if let Some(data) = stdin {
-            let mut pipe = child.stdin.take().expect("stdin piped");
-            let data = data.to_vec();
-            std::thread::spawn(move || {
-                let _ = pipe.write_all(&data);
-            });
-        }
-
-        let (tx, rx) = std::sync::mpsc::channel::<(bool, Vec<u8>)>();
-        let readers = spawn_readers(&mut child, tx);
-
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-        let mut pending_out = Vec::new();
-        let mut pending_err = Vec::new();
-        let mut cancelled = false;
-        loop {
-            match rx.recv_timeout(Duration::from_millis(50)) {
-                Ok((is_err, chunk)) => {
-                    if is_err {
-                        stderr.extend_from_slice(&chunk);
-                        pending_err.extend_from_slice(&chunk);
-                        drain_lines(&mut pending_err, |l| on_line(Line::Stderr(l)));
-                    } else {
-                        stdout.extend_from_slice(&chunk);
-                        pending_out.extend_from_slice(&chunk);
-                        drain_lines(&mut pending_out, |l| on_line(Line::Stdout(l)));
-                    }
-                }
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-            }
-            if !cancelled && cancel.is_cancelled() {
-                cancelled = true;
-                match &job {
-                    Some(j) => j.terminate(),
-                    None => {
-                        let _ = child.kill();
-                    }
-                }
-            }
-        }
-        for r in readers {
-            let _ = r.join();
-        }
-        if !pending_out.is_empty() {
-            on_line(Line::Stdout(
-                String::from_utf8_lossy(&pending_out).into_owned(),
-            ));
-        }
-        if !pending_err.is_empty() {
-            on_line(Line::Stderr(
-                String::from_utf8_lossy(&pending_err).into_owned(),
-            ));
-        }
-        let status = child.wait()?;
-        let output = Output {
-            code: status.code(),
-            stdout,
-            stderr,
-        };
-        self.log.push(&self.cwd, args, started.elapsed(), &output);
-        if cancelled {
-            return Err(anyhow!("cancelled"));
-        }
-        Ok(output)
+        let started = Instant::now();
+        let r = run_command_streaming(&mut cmd, "git", stdin, cancel, &mut on_line)?;
+        self.log.push(&self.cwd, args, started.elapsed(), &r.output);
+        r.finish()
     }
 
     /// Parses `git --version`.
@@ -442,6 +379,116 @@ fn hide_window(cmd: &mut Command) {
 
 #[cfg(not(windows))]
 fn hide_window(_cmd: &mut Command) {}
+
+/// Result of [`run_command_streaming`]: the output is there (for the command
+/// log) even when the run was cancelled half way.
+pub struct Streamed {
+    pub output: Output,
+    pub cancelled: bool,
+}
+
+impl Streamed {
+    pub fn finish(self) -> Result<Output> {
+        if self.cancelled {
+            return Err(anyhow!("cancelled"));
+        }
+        Ok(self.output)
+    }
+}
+
+/// Runs any prepared command without a console window, streaming its
+/// stdout / stderr lines to `on_line`. Kills the whole process tree when
+/// `cancel` fires. `program` names it in errors.
+pub fn run_command_streaming(
+    cmd: &mut Command,
+    program: &str,
+    stdin: Option<&[u8]>,
+    cancel: &CancelToken,
+    on_line: &mut (dyn FnMut(Line) + Send),
+) -> Result<Streamed> {
+    hide_window(cmd);
+    // Already cancelled: don't start. A fast command (local fetch) could
+    // otherwise finish before the loop below ever looks at the token.
+    if cancel.is_cancelled() {
+        return Err(anyhow!("cancelled"));
+    }
+    cmd.stdin(if stdin.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    })
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+    let mut child = cmd.spawn().with_context(|| {
+        format!(
+            "failed to start {program} ({})",
+            cmd.get_program().display()
+        )
+    })?;
+    let job = job::Job::assign(&child, cancel.ends_with_app());
+    if let Some(data) = stdin {
+        let mut pipe = child.stdin.take().expect("stdin piped");
+        let data = data.to_vec();
+        std::thread::spawn(move || {
+            let _ = pipe.write_all(&data);
+        });
+    }
+
+    let (tx, rx) = std::sync::mpsc::channel::<(bool, Vec<u8>)>();
+    let readers = spawn_readers(&mut child, tx);
+
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut pending_out = Vec::new();
+    let mut pending_err = Vec::new();
+    let mut cancelled = false;
+    loop {
+        match rx.recv_timeout(Duration::from_millis(50)) {
+            Ok((is_err, chunk)) => {
+                if is_err {
+                    stderr.extend_from_slice(&chunk);
+                    pending_err.extend_from_slice(&chunk);
+                    drain_lines(&mut pending_err, |l| on_line(Line::Stderr(l)));
+                } else {
+                    stdout.extend_from_slice(&chunk);
+                    pending_out.extend_from_slice(&chunk);
+                    drain_lines(&mut pending_out, |l| on_line(Line::Stdout(l)));
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        if !cancelled && cancel.is_cancelled() {
+            cancelled = true;
+            match &job {
+                Some(j) => j.terminate(),
+                None => {
+                    let _ = child.kill();
+                }
+            }
+        }
+    }
+    for r in readers {
+        let _ = r.join();
+    }
+    if !pending_out.is_empty() {
+        on_line(Line::Stdout(
+            String::from_utf8_lossy(&pending_out).into_owned(),
+        ));
+    }
+    if !pending_err.is_empty() {
+        on_line(Line::Stderr(
+            String::from_utf8_lossy(&pending_err).into_owned(),
+        ));
+    }
+    let status = child.wait()?;
+    let output = Output {
+        code: status.code(),
+        stdout,
+        stderr,
+    };
+    Ok(Streamed { output, cancelled })
+}
 
 /// NUL-joins paths for `--pathspec-from-file=- --pathspec-file-nul`, which
 /// sidesteps the 32k command-line limit on Windows.

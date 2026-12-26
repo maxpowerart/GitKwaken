@@ -1,0 +1,18 @@
+# Compare two revisions, then bisect from the first one.
+wait 4000
+rclick 600 217
+wait 600
+click 640 234
+wait 3000
+shot $OUT/compare-revisions.png
+click 281 124
+wait 600
+rclick 600 217
+wait 600
+click 640 376
+wait 800
+shot $OUT/bisect-dialog.png
+key Enter
+wait 5000
+shot $OUT/bisect.png
+exit

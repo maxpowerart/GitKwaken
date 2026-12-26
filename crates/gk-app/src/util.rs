@@ -52,6 +52,15 @@ pub fn short_id(id: &str) -> &str {
     id.get(..8).unwrap_or(id)
 }
 
+/// Like [`format_time`] for a time given in milliseconds without the offset
+/// it was made at (Lore): shown in this computer's time zone.
+pub fn format_local_ms(ms: i64, relative: bool) -> String {
+    let offset = jiff::Timestamp::from_millisecond(ms)
+        .map(|t| jiff::tz::TimeZone::system().to_offset(t).seconds())
+        .unwrap_or(0);
+    format_time(ms.div_euclid(1000), offset, relative)
+}
+
 /// Small rounded label, as used for branch/tag decorations.
 pub fn chip(ui: &mut Ui, text: &str, color: Color32, bold: bool) -> egui::Response {
     let (color, ink) = crate::views::history::table::chip_colors(color);
@@ -81,14 +90,22 @@ pub fn status_color(p: &crate::theme::Palette, kind: gk_status::Kind) -> Color32
     }
 }
 
+/// Name of a repository by its path: the folder's. A Lore working copy that
+/// is also a git one is opened by its `.lore` folder.
+pub fn repo_name(p: &std::path::Path) -> String {
+    let name = |p: &std::path::Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
+    match (name(p), p.parent()) {
+        (Some(n), Some(dir)) if n == ".lore" => {
+            format!("{} (Lore)", name(dir).unwrap_or_default())
+        }
+        (Some(n), _) => n,
+        (None, _) => p.display().to_string(),
+    }
+}
+
 /// Tab captions: the repository folder name, plus, for names open more than once, the shortest
 /// tail of the parent path that tells them apart (`repo — work/a` / `repo — work/b`).
 pub fn tab_labels(paths: &[&std::path::Path]) -> Vec<String> {
-    let name = |p: &std::path::Path| {
-        p.file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| p.display().to_string())
-    };
     // Parent folders, innermost first.
     let parents = |p: &std::path::Path| -> Vec<String> {
         p.parent()
@@ -106,7 +123,7 @@ pub fn tab_labels(paths: &[&std::path::Path]) -> Vec<String> {
             })
             .unwrap_or_default()
     };
-    let names: Vec<String> = paths.iter().map(|p| name(p)).collect();
+    let names: Vec<String> = paths.iter().map(|p| repo_name(p)).collect();
     let mut labels = names.clone();
     for (i, n) in names.iter().enumerate() {
         let same: Vec<usize> = (0..paths.len())

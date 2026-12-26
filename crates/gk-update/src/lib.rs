@@ -36,6 +36,7 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 /// Release channel baked in at build time from `GITKWAKEN_UPDATE_CHANNEL`
@@ -441,7 +442,17 @@ pub fn download_and_stage_in(
 }
 
 /// Downloads `asset` to `dest` and checks its size and SHA-256.
-fn download(asset: &Asset, dest: &Path, mut progress: impl FnMut(u64, u64)) -> Result<()> {
+fn download(asset: &Asset, dest: &Path, progress: impl FnMut(u64, u64)) -> Result<()> {
+    download_unless(asset, dest, progress, &|| false)
+}
+
+/// [`download`] that stops with an error once `cancelled` says so.
+fn download_unless(
+    asset: &Asset,
+    dest: &Path,
+    mut progress: impl FnMut(u64, u64),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<()> {
     let (mut reader, total) = open_source(&asset.url, Duration::from_secs(30 * 60))?;
     let mut file = fs::File::create(dest).with_context(|| format!("create {}", dest.display()))?;
     let mut hasher = Sha256::new();
@@ -449,6 +460,7 @@ fn download(asset: &Asset, dest: &Path, mut progress: impl FnMut(u64, u64)) -> R
     let mut done = 0u64;
     progress(0, total);
     loop {
+        ensure!(!cancelled(), "cancelled");
         let n = reader.read(&mut buf).context("download interrupted")?;
         if n == 0 {
             break;
@@ -478,6 +490,10 @@ fn download(asset: &Asset, dest: &Path, mut progress: impl FnMut(u64, u64)) -> R
 /// Extracts the first regular file named [`LINUX_EXE_NAME`] (any directory) of a `.tar.gz` to
 /// `dest`, executable.
 pub fn extract_tar_exe(tgz: &Path, dest: &Path) -> Result<()> {
+    extract_tar(tgz, LINUX_EXE_NAME, dest)
+}
+
+fn extract_tar(tgz: &Path, name: &str, dest: &Path) -> Result<()> {
     let file = fs::File::open(tgz).with_context(|| format!("open {}", tgz.display()))?;
     let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
     for entry in archive.entries().context("invalid release tarball")? {
@@ -486,7 +502,7 @@ pub fn extract_tar_exe(tgz: &Path, dest: &Path) -> Result<()> {
             && entry
                 .path()
                 .ok()
-                .and_then(|p| p.file_name().map(|n| n == LINUX_EXE_NAME))
+                .and_then(|p| p.file_name().map(|n| n == name))
                 .unwrap_or(false);
         if !is_exe {
             continue;
@@ -505,7 +521,7 @@ pub fn extract_tar_exe(tgz: &Path, dest: &Path) -> Result<()> {
         }
         return replace_file(&tmp, dest);
     }
-    bail!("{LINUX_EXE_NAME} not found in release tarball")
+    bail!("{name} not found in release tarball")
 }
 
 /// Installs a staged Arch package with `pkexec pacman -U` (polkit asks for the password).
@@ -540,16 +556,20 @@ pub fn install_package(pkg: &Path) -> Result<()> {
 
 /// Extracts the first entry named [`EXE_NAME`] (any directory, case-insensitive) to `dest`.
 pub fn extract_exe(zip_path: &Path, dest: &Path) -> Result<()> {
+    extract_zip(zip_path, EXE_NAME, dest)
+}
+
+fn extract_zip(zip_path: &Path, wanted: &str, dest: &Path) -> Result<()> {
     let file = fs::File::open(zip_path).with_context(|| format!("open {}", zip_path.display()))?;
     let mut archive = zip::ZipArchive::new(file).context("invalid release zip")?;
     let index = (0..archive.len())
         .find(|&i| {
             matches!(archive.name_for_index(i), Some(Ok(name)) if {
                 let base = name.rsplit(['/', '\\']).next().unwrap_or(&name);
-                base.eq_ignore_ascii_case(EXE_NAME)
+                base.eq_ignore_ascii_case(wanted)
             })
         })
-        .ok_or_else(|| anyhow!("{EXE_NAME} not found in release zip"))?;
+        .ok_or_else(|| anyhow!("{wanted} not found in release zip"))?;
     let mut entry = archive.by_index(index)?;
     let tmp = with_suffix(dest, ".tmp");
     {
@@ -559,6 +579,46 @@ pub fn extract_exe(zip_path: &Path, dest: &Path) -> Result<()> {
         out.sync_all()?;
     }
     replace_file(&tmp, dest)
+}
+
+/// Installs a helper program: downloads the `.zip` or `.tar.gz` that `asset` names, verifies it
+/// and puts `files` (found by name in any folder of the archive) into the folder `dest`.
+///
+/// `dest` appears complete or not at all, and nothing is unpacked from an archive whose SHA-256
+/// differs. An existing `dest` is replaced. `cancelled` is asked while downloading and before
+/// the files take their place.
+///
+/// Blocking (network): call from a background thread.
+pub fn install_files(
+    asset: &Asset,
+    files: &[&str],
+    dest: &Path,
+    progress: impl FnMut(u64, u64),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<()> {
+    static RUN: AtomicU32 = AtomicU32::new(0);
+    let run = RUN.fetch_add(1, Ordering::Relaxed);
+    let work = with_suffix(dest, &format!(".{}-{run}.part", std::process::id()));
+    let r = (|| {
+        let out = work.join("files");
+        fs::create_dir_all(&out).with_context(|| format!("create {}", out.display()))?;
+        let archive = work.join("archive");
+        download_unless(asset, &archive, progress, cancelled)?;
+        for f in files {
+            if asset.url.ends_with(".zip") {
+                extract_zip(&archive, f, &out.join(f))?;
+            } else {
+                extract_tar(&archive, f, &out.join(f))?;
+            }
+        }
+        ensure!(!cancelled(), "cancelled");
+        if dest.exists() {
+            fs::remove_dir_all(dest).with_context(|| format!("remove {}", dest.display()))?;
+        }
+        fs::rename(&out, dest).with_context(|| format!("create {}", dest.display()))
+    })();
+    let _ = fs::remove_dir_all(&work);
+    r
 }
 
 /// Swaps `staged_exe` in place of the currently running executable. Call when the app is exiting

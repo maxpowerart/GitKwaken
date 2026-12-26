@@ -12,10 +12,10 @@
 pub mod badge;
 mod commit;
 mod conflict_guard;
-mod dnd;
+pub(crate) mod dnd;
 mod filter;
 mod ignore;
-mod list;
+pub(crate) mod list;
 mod merge_tool;
 mod tree;
 
@@ -268,7 +268,18 @@ pub fn show(ui: &mut egui::Ui, tab: &mut RepoTab, snap: &Snapshot, shared: &mut 
             top: 2,
             bottom: 4,
         }))
-        .show(ui, |ui| top_row(ui, tab, shared.palette));
+        .show(ui, |ui| {
+            let st = &mut tab.status;
+            top_row(
+                ui,
+                &tab.path,
+                &mut st.kinds,
+                &st.paths.kind_counts,
+                &mut st.filter,
+                &mut tab.state.file_view_tree,
+                shared.palette,
+            )
+        });
     // Rebuild immediately so the filter / mode change shows this frame.
     tab.status.sync(snap, tab.state.file_view_tree);
     use crate::views::panel_size::{Axis, remember, restore};
@@ -392,67 +403,18 @@ fn lists(
         let checking = side == Side::Unstaged && st.guard.is_busy();
         let pending_here = index_op || checking;
         let mut evs: Vec<Ev> = Vec::new();
-        // SourceTree header band: "Staged files (N)", then "Unstage All"
-        // and "Unstage Selected" on the right.
-        egui::Frame::new()
-            .fill(ui.visuals().faint_bg_color)
-            .inner_margin(egui::Margin::symmetric(4, 2))
-            .show(ui, |ui| {
-                // Buttons first (right to left), then the title in the room left over,
-                // cut with "…" rather than drawn under the buttons. One row high.
-                let row_h = ui
-                    .spacing()
-                    .interact_size
-                    .y
-                    .max(ui.text_style_height(&egui::TextStyle::Body) + 4.0);
-                let width = ui.available_width();
-                ui.allocate_ui_with_layout(
-                    egui::vec2(width, row_h),
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| {
-                        let (all, some) = match side {
-                            Side::Staged => ("Unstage All", "Unstage Selected"),
-                            Side::Unstaged => ("Stage All", "Stage Selected"),
-                        };
-                        // Right to left: "… Selected" ends up rightmost.
-                        if ui
-                            .add_enabled(sel > 0, egui::Button::new(some).small())
-                            .clicked()
-                        {
-                            evs.push(Ev::Toggle(st.list(side).targets()));
-                        }
-                        if ui
-                            .add_enabled(total > 0, egui::Button::new(all).small())
-                            .clicked()
-                        {
-                            evs.push(Ev::All);
-                        }
-                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            let title = match side {
-                                Side::Staged => "Staged files",
-                                Side::Unstaged => "Unstaged files",
-                            };
-                            let count = if filtered {
-                                format!(" ({shown} of {total})")
-                            } else {
-                                format!(" ({total})")
-                            };
-                            let font = egui::TextStyle::Body.resolve(ui.style());
-                            let mut job = egui::text::LayoutJob::default();
-                            let strong = ui.visuals().strong_text_color();
-                            job.append(title, 0.0, egui::TextFormat::simple(font.clone(), strong));
-                            job.append(&count, 0.0, egui::TextFormat::simple(font, p.muted));
-                            let r = ui.add(egui::Label::new(job).truncate());
-                            if r.hovered() {
-                                r.on_hover_text(format!("{title}{count}"));
-                            }
-                            if pending_here {
-                                ui.spinner();
-                            }
-                        });
-                    },
-                );
-            });
+        list_header(
+            ui,
+            p,
+            side,
+            (filtered.then_some(shown), total),
+            sel,
+            pending_here,
+            |act| match act {
+                HeaderAct::All => evs.push(Ev::All),
+                HeaderAct::Selected => evs.push(Ev::Toggle(st.list(side).targets())),
+            },
+        );
         let paths: &[String] = match side {
             Side::Staged => &st.paths.staged,
             Side::Unstaged => &st.paths.unstaged,
@@ -474,6 +436,7 @@ fn lists(
             dnd_scope,
             has_diff_tool,
             row_pad,
+            lore: None,
         };
         let ls = match side {
             Side::Staged => &mut st.staged,
@@ -557,6 +520,85 @@ fn lists(
     }
 }
 
+/// A button of [`list_header`].
+pub(crate) enum HeaderAct {
+    All,
+    Selected,
+}
+
+/// SourceTree header band of a file list: "Staged files (N)", then
+/// "Unstage All" and "Unstage Selected" on the right. `count` is the number
+/// of files a filter lets through, if there is one, and of all files.
+pub(crate) fn list_header(
+    ui: &mut Ui,
+    p: crate::theme::Palette,
+    side: Side,
+    count: (Option<usize>, usize),
+    selected: usize,
+    busy: bool,
+    mut act: impl FnMut(HeaderAct),
+) {
+    let (shown, total) = count;
+    egui::Frame::new()
+        .fill(ui.visuals().faint_bg_color)
+        .inner_margin(egui::Margin::symmetric(4, 2))
+        .show(ui, |ui| {
+            // Buttons first (right to left), then the title in the room left over,
+            // cut with "…" rather than drawn under the buttons. One row high.
+            let row_h = ui
+                .spacing()
+                .interact_size
+                .y
+                .max(ui.text_style_height(&egui::TextStyle::Body) + 4.0);
+            let width = ui.available_width();
+            ui.allocate_ui_with_layout(
+                egui::vec2(width, row_h),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    let (all, some) = match side {
+                        Side::Staged => ("Unstage All", "Unstage Selected"),
+                        Side::Unstaged => ("Stage All", "Stage Selected"),
+                    };
+                    // Right to left: "… Selected" ends up rightmost.
+                    if ui
+                        .add_enabled(selected > 0, egui::Button::new(some).small())
+                        .clicked()
+                    {
+                        act(HeaderAct::Selected);
+                    }
+                    if ui
+                        .add_enabled(total > 0, egui::Button::new(all).small())
+                        .clicked()
+                    {
+                        act(HeaderAct::All);
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        let title = match side {
+                            Side::Staged => "Staged files",
+                            Side::Unstaged => "Unstaged files",
+                        };
+                        let count = match shown {
+                            Some(shown) => format!(" ({shown} of {total})"),
+                            None => format!(" ({total})"),
+                        };
+                        let font = egui::TextStyle::Body.resolve(ui.style());
+                        let mut job = egui::text::LayoutJob::default();
+                        let strong = ui.visuals().strong_text_color();
+                        job.append(title, 0.0, egui::TextFormat::simple(font.clone(), strong));
+                        job.append(&count, 0.0, egui::TextFormat::simple(font, p.muted));
+                        let r = ui.add(egui::Label::new(job).truncate());
+                        if r.hovered() {
+                            r.on_hover_text(format!("{title}{count}"));
+                        }
+                        if busy {
+                            ui.spinner();
+                        }
+                    });
+                },
+            );
+        });
+}
+
 /// "Pending files, sorted by path ▾" label for a [`list::KIND_FILTERS`] mask.
 fn show_label(kinds: u8) -> String {
     let what = match list::KIND_FILTERS.iter().find(|(bit, ..)| *bit == kinds) {
@@ -569,10 +611,17 @@ fn show_label(kinds: u8) -> String {
 
 /// SourceTree's File Status header row: the "Pending files ▾" combo and the
 /// list-mode button on the left, then the fuzzy filter and status chips.
-fn top_row(ui: &mut Ui, tab: &mut RepoTab, p: crate::theme::Palette) {
+pub(crate) fn top_row(
+    ui: &mut Ui,
+    path: &std::path::Path,
+    kinds: &mut u8,
+    kind_counts: &[usize; 8],
+    filter: &mut String,
+    tree: &mut bool,
+    p: crate::theme::Palette,
+) {
     ui.horizontal(|ui| {
-        let kinds = &mut tab.status.kinds;
-        egui::ComboBox::from_id_salt(("fs-show", &tab.path))
+        egui::ComboBox::from_id_salt(("fs-show", path))
             .selected_text(show_label(*kinds))
             .width(230.0)
             .show_ui(ui, |ui| {
@@ -583,7 +632,6 @@ fn top_row(ui: &mut Ui, tab: &mut RepoTab, p: crate::theme::Palette) {
             })
             .response
             .on_hover_text("Which changed files to list (combine with the chips on the right)");
-        let tree = &mut tab.state.file_view_tree;
         use crate::icons::{Icon, IconButton};
         let mode = ui.add(IconButton::new(if *tree { Icon::Tree } else { Icon::List }).text("▾"));
         egui::Popup::menu(&mode).show(|ui| {
@@ -613,16 +661,14 @@ fn top_row(ui: &mut Ui, tab: &mut RepoTab, p: crate::theme::Palette) {
         mode.on_hover_text("List mode: flat list or folder tree");
         ui.add_space(8.0);
         ui.add(
-            egui::TextEdit::singleline(&mut tab.status.filter)
+            egui::TextEdit::singleline(filter)
                 .hint_text("Filter files (fuzzy)")
                 .desired_width(220.0),
         );
-        if !tab.status.filter.is_empty()
-            && ui.small_button("×").on_hover_text("Clear filter").clicked()
-        {
-            tab.status.filter.clear();
+        if !filter.is_empty() && ui.small_button("×").on_hover_text("Clear filter").clicked() {
+            filter.clear();
         }
-        kind_chips(ui, &mut tab.status.kinds, &tab.status.paths.kind_counts, p);
+        kind_chips(ui, kinds, kind_counts, p);
     });
 }
 
@@ -749,6 +795,8 @@ fn handle(ui: &Ui, tab: &mut RepoTab, snap: &Snapshot, shared: &mut Shared, side
             };
             crate::views::diff::open_external(&session, &target, shared);
         }
+        // Only offered in Lore repositories.
+        Ev::Lock(_) | Ev::Unlock(_) | Ev::Unmergeable(..) | Ev::Dependencies(_) => {}
         Ev::MergeTool(p) => match shared.settings.external_merge_tool.clone() {
             Some(tool) if !tool.command.trim().is_empty() => {
                 tab.status
@@ -813,7 +861,7 @@ fn run_stage(tab: &mut RepoTab, snap: &Snapshot, op: StageOp) {
     }
 }
 
-fn reveal(abs: &std::path::Path) {
+pub(crate) fn reveal(abs: &std::path::Path) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

@@ -1,0 +1,15 @@
+# Another message for the newest revision, which is not pushed.
+wait 4000
+rclick 600 173
+wait 600
+shot $OUT/amend-menu.png
+click 640 288
+wait 800
+key A ctrl
+type Player with better jumps
+wait 300
+shot $OUT/amend-dialog.png
+key Enter ctrl
+wait 5000
+shot $OUT/amended.png
+exit

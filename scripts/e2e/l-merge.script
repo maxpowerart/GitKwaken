@@ -1,0 +1,13 @@
+# Merge feature/trees: the dialog's defaults.
+wait 4000
+key P ctrl shift
+wait 400
+type Merge feature/trees
+wait 200
+key Enter
+wait 800
+shot $OUT/merge-dialog.png
+key Enter
+wait 4500
+shot $OUT/merge.png
+exit

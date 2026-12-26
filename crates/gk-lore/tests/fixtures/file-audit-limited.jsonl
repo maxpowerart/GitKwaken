@@ -1,0 +1,3 @@
+{"tagName":"fileAudit","data":{"repository":"01a2af83f7c076c6888bd9012814c96e","revision":"16fac436a4c9754cd9a3f161a7151a57bf2dcb32ed4a032fb6a20e7be5a78b96","lineFirst":5,"lineLast":5,"outcome":"attributed"}}
+{"tagName":"fileAudit","data":{"repository":"01a2af83f7c076c6888bd9012814c96e","revision":"0000000000000000000000000000000000000000000000000000000000000000","lineFirst":1,"lineLast":4,"outcome":"budget-exhausted"}}
+{"tagName":"complete","data":{"status":0,"error":{"errorCode":0,"message":"","traceLocations":[]}}}

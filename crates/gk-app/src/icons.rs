@@ -53,6 +53,7 @@ pub enum Icon {
     Filter,
     FilterOff,
     Bisect,
+    Lock,
 }
 
 impl Icon {
@@ -102,6 +103,7 @@ impl Icon {
             Filter => "filter",
             FilterOff => "filter_off",
             Bisect => "bisect",
+            Lock => "lock",
         }
     }
 }
@@ -689,6 +691,25 @@ fn draw(pen: &Pen, icon: Icon) {
             pen.line((15.3, 15.3), (20.5, 20.5));
             pen.node((10.5, 10.5), 2.6);
         }
+        Lock => {
+            // Padlock: shackle, body, keyhole.
+            pen.poly(
+                &[
+                    (8.0, 11.0),
+                    (8.0, 7.5),
+                    (10.0, 4.5),
+                    (14.0, 4.5),
+                    (16.0, 7.5),
+                    (16.0, 11.0),
+                ],
+                false,
+            );
+            pen.poly(
+                &[(5.0, 11.0), (19.0, 11.0), (19.0, 20.0), (5.0, 20.0)],
+                true,
+            );
+            pen.node((12.0, 15.5), 1.6);
+        }
     }
 }
 
@@ -838,7 +859,7 @@ impl egui::Widget for IconButton {
 }
 
 /// Every icon, for review: `GITKWAKEN_ICON_SHEET=1` shows this instead of the app.
-pub const ALL: [Icon; 42] = [
+pub const ALL: [Icon; 43] = [
     Icon::Commit,
     Icon::Pull,
     Icon::Push,
@@ -881,6 +902,7 @@ pub const ALL: [Icon; 42] = [
     Icon::PinOff,
     Icon::Filter,
     Icon::FilterOff,
+    Icon::Lock,
 ];
 
 /// The icon sheet (see [`ALL`]) in `style`: each icon at 16, 22 and 34 points on the dark

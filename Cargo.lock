@@ -2496,10 +2496,12 @@ dependencies = [
  "gk-diff",
  "gk-dx11",
  "gk-graph",
+ "gk-lore",
  "gk-settings",
  "gk-status",
  "gk-update",
  "image",
+ "jiff",
  "nucleo-matcher",
  "open",
  "parking_lot",
@@ -2599,6 +2601,25 @@ dependencies = [
 [[package]]
 name = "gk-graph"
 version = "1.0.5"
+
+[[package]]
+name = "gk-lore"
+version = "1.0.5"
+dependencies = [
+ "anyhow",
+ "crossbeam-channel",
+ "gk-cli",
+ "gk-core",
+ "gk-diff",
+ "gk-status",
+ "jiff",
+ "parking_lot",
+ "ring",
+ "serde_json",
+ "tempfile",
+ "toml",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "gk-settings"

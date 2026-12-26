@@ -1,0 +1,17 @@
+# Repository › Folders on disk: only the folder src.
+wait 4000
+key P ctrl shift
+wait 400
+type Folders on disk
+wait 300
+key Enter
+wait 1000
+click 447 454
+wait 2000
+click 471 459
+wait 500
+shot $OUT/folders.png
+key Enter
+wait 4000
+shot $OUT/folders-applied.png
+exit

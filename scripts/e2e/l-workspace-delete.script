@@ -1,0 +1,16 @@
+# Workspaces › Delete the workspace of this tab, which has a changed file.
+wait 4000
+key P ctrl shift
+wait 400
+type Workspaces
+wait 300
+key Enter
+wait 1500
+shot $OUT/workspaces.png
+click 942 432
+wait 3000
+shot $OUT/workspace-delete.png
+click 837 539
+wait 6000
+shot $OUT/workspace-deleted.png
+exit

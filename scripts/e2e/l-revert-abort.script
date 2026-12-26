@@ -1,0 +1,14 @@
+# Abort a revert that was started before.
+wait 4000
+shot $OUT/revert-status.png
+key P ctrl shift
+wait 400
+type Abort
+wait 300
+key Enter
+wait 800
+shot $OUT/revert-abort-dialog.png
+click 740 526
+wait 4000
+shot $OUT/revert-aborted.png
+exit

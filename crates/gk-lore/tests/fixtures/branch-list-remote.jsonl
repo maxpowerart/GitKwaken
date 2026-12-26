@@ -1,0 +1,4 @@
+{"tagName":"branchListBegin","data":{"location":"remote"}}
+{"tagName":"branchListEntry","data":{"location":"remote","id":"e726318bbc3fd75ac8733a7e030cc35b","name":"main","category":"","latest":"dfec484dea90dd146ebfc614bd5cf7a0ee67999eb78222c41641113a4424e752","stack":[],"creator":"alice@example.com","created":1798229394033,"isCurrent":false,"archived":false}}
+{"tagName":"branchListEnd","data":{"location":"remote","count":1}}
+{"tagName":"complete","data":{"status":0,"error":{"errorCode":0,"message":"","traceLocations":[]}}}

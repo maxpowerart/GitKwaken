@@ -1,0 +1,12 @@
+{"tagName":"cherryPickStartBegin","data":{"branch":"e726318bbc3fd75ac8733a7e030cc35b","revision":"44b0e604dba712b41120190e8f200295a720f1949d592dd45afb4ac40981736d","revisionNumber":13}}
+{"tagName":"revisionSyncProgress","data":{"fileUpdate":0,"fileUpdateTotal":0,"fileDelete":0,"fileDeleteTotal":0,"fileAutomerge":0,"fileConflict":0,"bytesUpdate":0,"bytesUpdateTotal":0,"discoveryComplete":false}}
+{"tagName":"revisionSyncProgress","data":{"fileUpdate":0,"fileUpdateTotal":1,"fileDelete":0,"fileDeleteTotal":0,"fileAutomerge":0,"fileConflict":0,"bytesUpdate":0,"bytesUpdateTotal":2,"discoveryComplete":true}}
+{"tagName":"revisionSyncFile","data":{"path":"n.txt","size":2,"action":"add","flagFile":1}}
+{"tagName":"revisionSyncProgress","data":{"fileUpdate":1,"fileUpdateTotal":1,"fileDelete":0,"fileDeleteTotal":0,"fileAutomerge":0,"fileConflict":0,"bytesUpdate":2,"bytesUpdateTotal":2,"discoveryComplete":true}}
+{"tagName":"revisionSyncProgress","data":{"fileUpdate":1,"fileUpdateTotal":1,"fileDelete":0,"fileDeleteTotal":0,"fileAutomerge":0,"fileConflict":0,"bytesUpdate":2,"bytesUpdateTotal":2,"discoveryComplete":true}}
+{"tagName":"revisionSyncFile","data":{"path":"d/f.txt","size":13,"action":"keep","flagFile":1}}
+{"tagName":"revisionSyncProgress","data":{"fileUpdate":1,"fileUpdateTotal":1,"fileDelete":0,"fileDeleteTotal":0,"fileAutomerge":0,"fileConflict":1,"bytesUpdate":2,"bytesUpdateTotal":2,"discoveryComplete":true}}
+{"tagName":"revisionSyncProgress","data":{"fileUpdate":1,"fileUpdateTotal":1,"fileDelete":0,"fileDeleteTotal":0,"fileAutomerge":0,"fileConflict":1,"bytesUpdate":2,"bytesUpdateTotal":2,"discoveryComplete":true}}
+{"tagName":"cherryPickStartEnd","data":{"stats":{"fileUpdate":1,"fileUpdateTotal":1,"fileDelete":0,"fileDeleteTotal":0,"fileAutomerge":0,"fileConflict":1,"bytesUpdate":2,"bytesUpdateTotal":2,"discoveryComplete":true},"signature":"fe56cc1db9bb4f66b4c4ae4b2e1ffad385b421002c54ccaeec81faa9e6ead54b","hasConflicts":1}}
+{"tagName":"cherryPickConflictFile","data":{"path":"d/f.txt"}}
+{"tagName":"complete","data":{"status":0,"error":{"errorCode":0,"message":"","traceLocations":[]}}}

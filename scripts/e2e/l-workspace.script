@@ -1,0 +1,15 @@
+# New workspace from this one, as a full copy; it opens in a tab.
+wait 4000
+key P ctrl shift
+wait 400
+type New workspace
+wait 300
+key Enter
+wait 2500
+shot $OUT/workspace-new.png
+click 438 502
+wait 400
+click 844 576
+wait 6000
+shot $OUT/workspace-opened.png
+exit

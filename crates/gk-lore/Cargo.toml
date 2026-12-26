@@ -1,0 +1,29 @@
+[package]
+name = "gk-lore"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lore (https://github.com/EpicGames/lore) backend of GitKwaken: drives the lore CLI."
+
+[dependencies]
+anyhow = { workspace = true }
+parking_lot = { workspace = true }
+crossbeam-channel = { workspace = true }
+serde_json = "1"
+jiff = "0.2"
+toml = "1"
+gk-cli = { path = "../gk-cli" }
+gk-core = { path = "../gk-core" }
+gk-diff = { path = "../gk-diff" }
+gk-status = { path = "../gk-status" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+] }
+
+[dev-dependencies]
+tempfile = "3"
+# Signs the tokens of the test login provider; already in the tree through rustls.
+ring = "0.17"

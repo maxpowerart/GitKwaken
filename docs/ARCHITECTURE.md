@@ -10,6 +10,7 @@ details, searches) through non-blocking loaders that answer `Loading` until the 
 gk-app ──► gk-core ──► gk-status ──► gk-cli
   │           │  └────► gk-graph
   │           └───────► gk-diff
+  ├──► gk-lore ──► gk-core / gk-status / gk-diff / gk-cli
   ├──► gk-dx11      (window + D3D11 renderer; eframe fallback off Windows)
   ├──► gk-settings  (TOML settings + per-repo UI state)
   ├──► gk-askpass   (credential prompts from git/ssh into the GUI)
@@ -24,6 +25,7 @@ gk-bench ──► gk-core / gk-status / gk-graph   (measurements on real repos)
 | `gk-graph` | Topological, date-ordered sort and lane assignment on dense `u32` commit indices (git.git: 1.7 MB). |
 | `gk-diff` | Display diffs, word-level highlighting, partial patches, in-process line staging. |
 | `gk-core` | `Repo` (refs, history, ops, advanced features) and `Session` (threads + snapshots). |
+| `gk-lore` | Lore repositories: `Lore` (one `lore --json` process per call), `LoreSession` (threads + snapshots). |
 | `gk-dx11` | Event-driven winit loop, Direct3D 11 flip-model swap chain, WARP fallback, device-lost recovery. |
 | `gk-update` | Update manifest check, SHA-256-verified download, exe self-replace. |
 | `gk-app` | `gitkwaken.exe`: tabs, views, dialogs. Also the askpass helper when launched by git. |
@@ -167,6 +169,70 @@ App-wide (not per session):
    `status_gen` / `generation`, and calls repaint.
 4. The next UI frame sees the new snapshot; the diff for the selected file has a new cache key
    (`status_gen`), so it is recomputed on the rayon pool and shown as soon as it lands.
+
+## Lore repositories
+
+Lore is another version control system, not another git backend: a tab is either
+`Tab::Git(RepoTab)` or `Tab::Lore(LoreTab)` (`crates/gk-app/src/tab.rs`), and nothing in the git
+path asks which one it is. The Lore views (`crates/gk-app/src/lore/`) reuse the widgets: file
+lists, diff view, table, toolbar buttons, dialogs. `gk_lore::wants_lore` decides when a folder is
+opened; `.git` wins.
+
+- `gk_lore::Lore` runs the command line tool with `--json --non-interactive` and reads one event
+  per line. The exit code decides about success; unknown events and fields are ignored, missing
+  ones read as empty. Paths go through a targets file, so their number does not matter.
+- `gk_lore::LoreSession` has one thread for local state (`--offline`), one for the server (status,
+  branches, locks: on open, after operations, on request and every "auto fetch" interval) and one
+  for write operations. A server that is down therefore never delays the status. Diffs and
+  revision details load lazily, as in `Session`.
+- A fourth thread keeps `lore notification subscribe` running (`Lore::listen`) and asks the server
+  again on its notices; while it runs (`LoreSnapshot::live`) the interval is not used. A lost
+  connection is tried again after 2 to 60 seconds, and ends a check of the server that still
+  runs: such a command can hang. The process ends with the tab and the app.
+- `LoreSession::unmergeable` tells which changed files cannot be merged and what decided it.
+  `lore file unmergeable show` fails for all paths when one is not in the staged revision, so
+  deleted and unstaged new files are left out (`unmergeable::has_rule`). `lore/unmergeable.rs` has
+  the badge, the menu and the row about locks; it never locks anything without a click.
+- `gk_lore::View` is what `.lore/view` says: everything, some folders with exceptions, or rules
+  that are not shown as folders. The folder tree (`lore/folders.rs`) reads each folder with
+  `repository dump` when it is opened; before a clone it reads a temporary `clone --bare`, which
+  has the tree but no files. Lore's `clone --root-file` is not used: nothing in such a copy says
+  that it is partial, and `status` reports every other file as deleted. For the same reason
+  "Stage all" asks first when it would stage 50 or more deletions.
+- `lore/keep.rs` turns chosen files into a view: `file dependency list` finds what they need
+  (before a clone in a temporary `clone --bare`), and the view names every one of them. Lore
+  leaves out what a view does not name, so new files in such a copy are not seen.
+- The protection of a branch is metadata of the branch (`protect`). No notice tells about it, so
+  `gk_lore::branches::Protection` asks again: for the current and new branches in every round, for
+  all of them now and then and after a change made here.
+- Revisions go to Lore as hashes, never as numbers: numbers are counted per branch.
+  `revision restore` commits and pushes in one step, so its dialog checks first that the branch is
+  the same here and on the server. `revision amend` is offered only for the newest revision while
+  it is not on the server.
+- A server answers `branch list` for everybody from one read of its store for a second
+  (`gk_lore::client::LIST_SHARED`), so a list can miss what was pushed just before. The session
+  reads the branches once more after that time, and `Lore::amend` asks for single branches with
+  `branch info`, which is always current.
+- Lore keeps no state of a bisect: it only goes to the middle of a range. The range lives in the
+  tab (`lore/revision_ops.rs`) and is gone with it.
+- Nothing is committed on top of missing tracked folders
+  (`gk_lore::revisions::in_missing_folders`): after a merge, revert or cherry-pick Lore could
+  delete them for everybody. New folders without files to commit are left out of `Files`, except
+  staged ones and those of a merge; deleted tracked folders stay, as this rule needs them.
+- Workspaces (`lore/workspaces.rs`) are Lore's instances. `instance clone --dry-run --allow-copy`
+  tells what a new one costs; moving and deleting run from the parent folder, after the tab is
+  closed and `gk_lore::client::wait_idle` saw the last command there end.
+- `gk_lore::tool` decides which program runs (`GITKWAKEN_LORE`, Settings, own copy, `PATH`) and
+  names the one release that may be downloaded, with its SHA-256. `gk_update::install_files`
+  downloads and verifies it; the folder appears complete or not at all.
+- An operation refused for want of a login is parked (`LoreSnapshot::waits_for_login`); the login
+  dialog runs `lore login --no-browser`, opens the page itself, and `login_finished` runs the
+  operation again, once. Operations are therefore `FnMut` and must not repeat finished steps.
+- Tests: recorded output in `crates/gk-lore/tests/fixtures`, `crates/gk-lore/tests/server.rs` and
+  `scripts/run-e2e-lore.sh` against a real server on 127.0.0.1. `scripts/fetch-lore.sh` downloads
+  the tools into `target/lore-bin`; without them these tests are skipped, and
+  `GITKWAKEN_REQUIRE_LORE=1` (CI) makes that a failure. The login runs against a small OpenID
+  provider of the tests (`crates/gk-lore/tests/issuer`).
 
 ## Rendering
 

@@ -463,9 +463,7 @@ pub fn repositories_menu(ui: &mut Ui, shared: &mut Shared, current: Option<&Path
 }
 
 fn name_of(p: &Path) -> String {
-    p.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| p.display().to_string())
+    crate::util::repo_name(p)
 }
 
 fn section_title(ui: &mut Ui, title: &str, count: usize) -> egui::Response {

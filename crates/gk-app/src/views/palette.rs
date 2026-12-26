@@ -8,7 +8,8 @@
 use crate::app::{Action, Shared};
 use crate::dialogs::{Dialog, GlobalDialog};
 use crate::keymap::{self, Act};
-use crate::tab::{RepoTab, View};
+use crate::lore::LoreCmd;
+use crate::tab::{RepoTab, Tab, View};
 use crate::views::history::keys;
 use egui::text::{LayoutJob, TextFormat};
 use gk_core::Snapshot;
@@ -91,6 +92,8 @@ pub(crate) enum Cmd {
     StageAll(bool),
     /// Copy the selected commits' ids (short ones when true).
     CopyShas(bool),
+    /// For a Lore repository (see [`LoreTab::exec`](crate::lore::LoreTab::exec)).
+    Lore(LoreCmd),
 }
 
 /// Selected commits of the active list, newest first.
@@ -531,24 +534,40 @@ fn highlighted(
 pub fn show(
     ctx: &egui::Context,
     st: &mut PaletteState,
-    tab: Option<&mut RepoTab>,
+    tab: Option<&mut Tab>,
     shared: &mut Shared,
 ) {
     if !st.open {
         return;
     }
+    let (tab, mut lore) = match tab {
+        Some(Tab::Git(t)) => (Some(&mut **t), None),
+        Some(Tab::Lore(t)) => (None, Some(&mut **t)),
+        None => (None, None),
+    };
     let snap = tab.as_ref().map(|t| t.session.snapshot());
+    let lore_snap = lore.as_ref().map(|t| t.session.snapshot());
     // Scripted runs wait until the repository is loaded, like a user would.
     if st.auto_run
-        && snap
+        && (snap
             .as_ref()
             .is_some_and(|s| s.refs.head == gk_core::Head::Unknown || s.history_loading)
+            || lore_snap
+                .as_ref()
+                .is_some_and(|s| !s.loaded || s.scanning || s.history_loading))
     {
         ctx.request_repaint_after(std::time::Duration::from_millis(50));
         return;
     }
     let km = keymap::current(ctx);
-    let all = items(tab.as_deref(), snap.as_ref(), &km);
+    let mut all = items(tab.as_deref(), snap.as_ref(), &km);
+    if let (Some(t), Some(s)) = (&lore, &lore_snap) {
+        all.extend(t.palette_entries(s).into_iter().map(|e| Item {
+            label: e.label,
+            hint: e.act.map(|a| km.text(a)).unwrap_or_default(),
+            cmd: Cmd::Lore(e.cmd),
+        }));
+    }
     let mut ranker = Ranker::new(&st.query);
     let mut ranked: Vec<(Rank, &Item)> = all
         .iter()
@@ -628,6 +647,9 @@ pub fn show(
         st.open = false;
     }
     let Some(cmd) = run else { return };
+    if let (Cmd::Lore(c), Some(t)) = (&cmd, &mut lore) {
+        return t.exec(ctx, c.clone(), shared);
+    }
     execute(ctx, cmd, tab, snap, shared);
 }
 

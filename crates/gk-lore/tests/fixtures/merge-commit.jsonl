@@ -1,0 +1,14 @@
+{"tagName":"log","data":{"level":"info","category":0,"timestamp":1798229398511,"location":"lore_revision::commit","message":"Fragmenting files and updating tree hashes"}}
+{"tagName":"revisionCommitBegin","data":{"unused":0}}
+{"tagName":"revisionCommitProgress","data":{"count":{"directoryCount":1,"directoryTotal":1,"fileCount":0,"fileTotal":1,"directoryDeleteCount":0,"fileModifyCount":0,"fileDeleteCount":0,"bytesTransferred":0,"bytesTotal":22,"discoveryComplete":true}}}
+{"tagName":"revisionCommitProgress","data":{"count":{"directoryCount":1,"directoryTotal":1,"fileCount":1,"fileTotal":1,"directoryDeleteCount":0,"fileModifyCount":1,"fileDeleteCount":0,"bytesTransferred":21,"bytesTotal":22,"discoveryComplete":true}}}
+{"tagName":"revisionCommitEnd","data":{"count":{"directoryCount":1,"directoryTotal":1,"fileCount":1,"fileTotal":1,"directoryDeleteCount":0,"fileModifyCount":1,"fileDeleteCount":0,"bytesTransferred":21,"bytesTotal":22,"discoveryComplete":true}}}
+{"tagName":"log","data":{"level":"info","category":0,"timestamp":1798229398517,"location":"lore_revision::commit","message":"Stored history for 6 nodes"}}
+{"tagName":"revisionCommitRevision","data":{"repository":"01a2aed3026e70429314d1cc27ae5069","branch":"e726318bbc3fd75ac8733a7e030cc35b","revision":"dfec484dea90dd146ebfc614bd5cf7a0ee67999eb78222c41641113a4424e752","revisionNumber":4,"parent":"7c93671854261d0e851214efb82989581594f48595e02392e01a7fc28ab1c78c","parentOther":"b6c00ece2d120052832e0e772c225a97fcf40f3a249dd43c731d338f482ca443"}}
+{"tagName":"metadata","data":{"key":"branch","value":{"tagName":"context","data":"e726318bbc3fd75ac8733a7e030cc35b"}}}
+{"tagName":"metadata","data":{"key":"merged-by","value":{"tagName":"string","data":"alice@example.com"}}}
+{"tagName":"metadata","data":{"key":"timestamp","value":{"tagName":"numeric","data":1798229398507}}}
+{"tagName":"metadata","data":{"key":"message","value":{"tagName":"string","data":"Merge remote changes"}}}
+{"tagName":"metadata","data":{"key":"created-by","value":{"tagName":"string","data":"alice@example.com"}}}
+{"tagName":"metadata","data":{"key":"committed-by","value":{"tagName":"string","data":"alice@example.com"}}}
+{"tagName":"complete","data":{"status":0,"error":{"errorCode":0,"message":"","traceLocations":[]}}}

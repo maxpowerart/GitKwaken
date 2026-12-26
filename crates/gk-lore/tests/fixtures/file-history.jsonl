@@ -1,0 +1,19 @@
+{"tagName":"fileHistory","data":{"path":"new.txt","repository":"01a2af83f7c076c6888bd9012814c96e","revision":"16fac436a4c9754cd9a3f161a7151a57bf2dcb32ed4a032fb6a20e7be5a78b96","revisionNumber":4,"parent":["6a1736f5cf4b9d4bf497364942df29aa1150c31e132be3fa5e5e28fc6e5c3e84","0000000000000000000000000000000000000000000000000000000000000000"],"address":"f3e2a6f7a5bc4c6bde14d89cb574d19aae7628d3fafaf0f00cad3c6ceded94f3-01a2af83f958739ba97169398b53ae32","size":9,"action":"keep","fromPath":""}}
+{"tagName":"metadata","data":{"key":"branch","value":{"tagName":"context","data":"e726318bbc3fd75ac8733a7e030cc35b"}}}
+{"tagName":"metadata","data":{"key":"timestamp","value":{"tagName":"numeric","data":1798240992667}}}
+{"tagName":"metadata","data":{"key":"message","value":{"tagName":"string","data":"Four\n\nbody"}}}
+{"tagName":"metadata","data":{"key":"created-by","value":{"tagName":"string","data":"Ann <ann@example.com>"}}}
+{"tagName":"metadata","data":{"key":"committed-by","value":{"tagName":"string","data":"Ann <ann@example.com>"}}}
+{"tagName":"fileHistory","data":{"path":"new.txt","repository":"01a2af83f7c076c6888bd9012814c96e","revision":"6a1736f5cf4b9d4bf497364942df29aa1150c31e132be3fa5e5e28fc6e5c3e84","revisionNumber":3,"parent":["4ba61ec07f8668b0d83977b94712d32e24d48022571558abd7b9d034ef3f4530","0000000000000000000000000000000000000000000000000000000000000000"],"address":"87b86a9f9e06007dc88bef0b92d8f046e2795cbdb25c211a4f2326570e2b820c-01a2af83f958739ba97169398b53ae32","size":4,"action":"move","fromPath":"old.txt"}}
+{"tagName":"metadata","data":{"key":"branch","value":{"tagName":"context","data":"e726318bbc3fd75ac8733a7e030cc35b"}}}
+{"tagName":"metadata","data":{"key":"timestamp","value":{"tagName":"numeric","data":1798240992345}}}
+{"tagName":"metadata","data":{"key":"message","value":{"tagName":"string","data":"Three move"}}}
+{"tagName":"metadata","data":{"key":"created-by","value":{"tagName":"string","data":"Ann <ann@example.com>"}}}
+{"tagName":"metadata","data":{"key":"committed-by","value":{"tagName":"string","data":"Ann <ann@example.com>"}}}
+{"tagName":"fileHistory","data":{"path":"old.txt","repository":"01a2af83f7c076c6888bd9012814c96e","revision":"c0720511cce28372d6aff85ff97623d53ca02208d1229e11af80304ac0cb73ff","revisionNumber":1,"parent":["0000000000000000000000000000000000000000000000000000000000000000","0000000000000000000000000000000000000000000000000000000000000000"],"address":"87b86a9f9e06007dc88bef0b92d8f046e2795cbdb25c211a4f2326570e2b820c-01a2af83f958739ba97169398b53ae32","size":4,"action":"add","fromPath":""}}
+{"tagName":"metadata","data":{"key":"branch","value":{"tagName":"context","data":"e726318bbc3fd75ac8733a7e030cc35b"}}}
+{"tagName":"metadata","data":{"key":"timestamp","value":{"tagName":"numeric","data":1798240991686}}}
+{"tagName":"metadata","data":{"key":"message","value":{"tagName":"string","data":"One"}}}
+{"tagName":"metadata","data":{"key":"created-by","value":{"tagName":"string","data":"Ann <ann@example.com>"}}}
+{"tagName":"metadata","data":{"key":"committed-by","value":{"tagName":"string","data":"Ann <ann@example.com>"}}}
+{"tagName":"complete","data":{"status":0,"error":{"errorCode":0,"message":"","traceLocations":[]}}}

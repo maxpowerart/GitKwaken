@@ -1,0 +1,10 @@
+{"tagName":"revisionResolve","data":{"repository":"01a2af83f7c076c6888bd9012814c96e","branch":"e726318bbc3fd75ac8733a7e030cc35b","target":"number","revisionNumber":9,"revision":"0000000000000000000000000000000000000000000000000000000000000000","remote":1,"local":1}}
+{"tagName":"revertStartBegin","data":{"branch":"e726318bbc3fd75ac8733a7e030cc35b","revision":"a985784d6c2132ca15b3cf72127bdeea149975def15f3301264c14600be6242a","revisionNumber":9}}
+{"tagName":"revisionSyncProgress","data":{"fileUpdate":0,"fileUpdateTotal":0,"fileDelete":0,"fileDeleteTotal":0,"fileAutomerge":0,"fileConflict":0,"bytesUpdate":0,"bytesUpdateTotal":0,"discoveryComplete":true}}
+{"tagName":"revisionSyncProgress","data":{"fileUpdate":0,"fileUpdateTotal":0,"fileDelete":0,"fileDeleteTotal":0,"fileAutomerge":0,"fileConflict":0,"bytesUpdate":0,"bytesUpdateTotal":0,"discoveryComplete":true}}
+{"tagName":"revisionSyncFile","data":{"path":"d/f.txt","size":11,"action":"keep","flagFile":1}}
+{"tagName":"revisionSyncProgress","data":{"fileUpdate":0,"fileUpdateTotal":0,"fileDelete":0,"fileDeleteTotal":0,"fileAutomerge":0,"fileConflict":1,"bytesUpdate":0,"bytesUpdateTotal":0,"discoveryComplete":true}}
+{"tagName":"revisionSyncProgress","data":{"fileUpdate":0,"fileUpdateTotal":0,"fileDelete":0,"fileDeleteTotal":0,"fileAutomerge":0,"fileConflict":1,"bytesUpdate":0,"bytesUpdateTotal":0,"discoveryComplete":true}}
+{"tagName":"revertStartEnd","data":{"stats":{"fileUpdate":0,"fileUpdateTotal":0,"fileDelete":0,"fileDeleteTotal":0,"fileAutomerge":0,"fileConflict":1,"bytesUpdate":0,"bytesUpdateTotal":0,"discoveryComplete":true},"signature":"f8ed4ca4c31e32e5cf3dc1d8e1accf8dbac0f4c17d9a694b6cf167ae719fc191","hasConflicts":1}}
+{"tagName":"revertConflictFile","data":{"path":"d/f.txt"}}
+{"tagName":"complete","data":{"status":0,"error":{"errorCode":0,"message":"","traceLocations":[]}}}

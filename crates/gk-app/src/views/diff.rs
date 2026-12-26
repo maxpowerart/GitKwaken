@@ -152,17 +152,8 @@ impl DiffView {
         self.inline.clear();
     }
 
-    /// Renders the diff of `target`. `status_gen` invalidates worktree diffs
-    /// when files change on disk.
-    pub fn show(
-        &mut self,
-        ui: &mut egui::Ui,
-        session: &Session,
-        target: &DiffTarget,
-        mode: DiffMode,
-        status_gen: u64,
-        shared: &mut Shared,
-    ) {
+    /// Options of the next diff: context lines and tab width.
+    fn prepare(&mut self, ui: &mut Ui, shared: &mut Shared) -> (u32, usize) {
         if !self.init {
             let s = &shared.settings.diff;
             self.ignore_ws = s.ignore_whitespace;
@@ -177,6 +168,122 @@ impl DiffView {
         };
         let tab = shared.settings.diff.tab_width.clamp(1, 16) as usize;
         zoom_code_font(ui, shared);
+        (context, tab)
+    }
+
+    /// Read-only diff of a file that does not come from a git repository.
+    /// `target` only names the file and tells one diff from another; `load`
+    /// gets the whitespace option and the number of context lines. `size` is
+    /// the file's size, for the large-file limit.
+    pub fn show_loaded(
+        &mut self,
+        ui: &mut egui::Ui,
+        target: &DiffTarget,
+        size: u64,
+        load: impl FnOnce(bool, u32) -> Load<FileDiff>,
+        shared: &mut Shared,
+    ) {
+        let (context, tab) = self.prepare(ui, shared);
+        let p = shared.palette;
+        let limit = shared.settings.diff.max_file_kb.saturating_mul(1024);
+        let too_large = size > limit && !self.size_guard.is_allowed(target);
+        let mut failed = None;
+        if too_large {
+            self.loading_since = None;
+        } else {
+            match load(self.ignore_ws, context) {
+                Load::Ready(d) => {
+                    self.loading_since = None;
+                    self.accept(target, d, tab);
+                }
+                Load::Loading => {
+                    let el = self
+                        .loading_since
+                        .get_or_insert_with(Instant::now)
+                        .elapsed();
+                    if el < SPINNER_DELAY {
+                        ui.ctx().request_repaint_after(SPINNER_DELAY - el);
+                    }
+                }
+                Load::Failed(e) => {
+                    self.loading_since = None;
+                    failed = Some(e);
+                }
+            }
+        }
+        let spinner = self
+            .loading_since
+            .is_some_and(|t| t.elapsed() >= SPINNER_DELAY);
+        let current = !too_large && self.shown.as_ref().is_some_and(|s| &s.target == target);
+        let mode = DiffMode::ReadOnly;
+        let mut acts: Vec<Act> = Vec::new();
+        self.toolbar(ui, target, mode, current, spinner, &mut acts, shared);
+        ui.separator();
+        let note = |ui: &mut Ui, text: String| {
+            ui.add_space(8.0);
+            ui.label(RichText::new(text).color(p.muted));
+        };
+        if too_large {
+            ui.add_space(8.0);
+            ui.label(RichText::new(format!("File is large ({})", human_size(size))).strong());
+            note(
+                ui,
+                format!(
+                    "Files over {} are not diffed automatically (Settings › Diff).",
+                    human_size(limit)
+                ),
+            );
+            if ui.button("Show anyway").clicked() {
+                self.size_guard.allow(target);
+                ui.ctx().request_repaint();
+            }
+        } else if let Some(e) = failed {
+            ui.add_space(8.0);
+            ui.colored_label(p.removed_fg, format!("Cannot show the diff: {e}"));
+        } else if !current && spinner {
+            // Never another file's lines under this file's name for long:
+            // old revisions may have to come from the server.
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new("Loading diff…").color(p.muted));
+            });
+        } else if let Some(shown) = self.shown.take() {
+            if shown.diff.binary {
+                ui.add_space(8.0);
+                ui.label(RichText::new("Binary file").strong());
+                if size > 0 && current {
+                    note(ui, human_size(size));
+                }
+            } else if shown.diff.lines.is_empty() {
+                let text = if self.ignore_ws {
+                    "No changes (whitespace ignored)"
+                } else {
+                    "No content changes"
+                };
+                note(ui, text.into());
+            } else {
+                self.body(ui, &shown, mode, false, &mut acts, shared);
+            }
+            self.shown = Some(shown);
+        }
+        for a in acts {
+            self.copy(a, ui);
+        }
+    }
+
+    /// Renders the diff of `target`. `status_gen` invalidates worktree diffs
+    /// when files change on disk.
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        session: &Session,
+        target: &DiffTarget,
+        mode: DiffMode,
+        status_gen: u64,
+        shared: &mut Shared,
+    ) {
+        let (context, tab) = self.prepare(ui, shared);
         // Worktree content only changes with the status; other targets are immutable.
         let diff_gen = match target {
             DiffTarget::Blobs { .. } => 0,
@@ -1306,22 +1413,35 @@ impl DiffView {
         }
     }
 
-    fn apply(&mut self, act: Act, ui: &Ui, session: &Session, shared: &Shared) {
-        let Some(s) = &self.shown else { return };
-        let path = s.target.path().to_string();
+    /// The actions that only need the shown diff; false for any other.
+    fn copy(&self, act: Act, ui: &Ui) -> bool {
+        let Some(s) = &self.shown else { return false };
         match act {
             Act::CopySel => ui.ctx().copy_text(self.sel.text(&s.diff)),
-            Act::External => open_external(session, &s.target, shared),
             Act::CopyPatch => {
+                let path = s.target.path();
                 let old = match &s.target {
                     DiffTarget::Staged {
                         old_path: Some(o), ..
-                    } => o.clone(),
-                    _ => path.clone(),
+                    } => o,
+                    _ => path,
                 };
-                ui.ctx()
-                    .copy_text(gk_diff::to_unified(&old, &path, &s.diff));
+                ui.ctx().copy_text(gk_diff::to_unified(old, path, &s.diff));
             }
+            _ => return false,
+        }
+        true
+    }
+
+    fn apply(&mut self, act: Act, ui: &Ui, session: &Session, shared: &Shared) {
+        if self.copy(act, ui) {
+            return;
+        }
+        let Some(s) = &self.shown else { return };
+        let path = s.target.path().to_string();
+        match act {
+            Act::CopySel | Act::CopyPatch => {}
+            Act::External => open_external(session, &s.target, shared),
             Act::StageHunk(h) => stage_lines(
                 session,
                 path,

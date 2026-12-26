@@ -1,0 +1,4 @@
+{"tagName":"fileDependencyAddBegin","data":{"pathCount":1,"dependencyCount":1}}
+{"tagName":"fileDependencyAddEntry","data":{"path":"maps/mat.txt","dependency":"maps/tex.png","tags":["art","big"]}}
+{"tagName":"fileDependencyAddEnd","data":{"addedCount":1}}
+{"tagName":"complete","data":{"status":0,"error":{"errorCode":0,"message":"","traceLocations":[]}}}

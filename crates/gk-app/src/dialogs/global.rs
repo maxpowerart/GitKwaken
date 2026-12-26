@@ -3,11 +3,15 @@
 use super::AppDialog;
 use super::common::*;
 use crate::app::{Action, Shared};
+use crate::lore::folders::Picker;
+use crate::lore::keep::KeepClone;
+use crate::lore::signin::{SignIn, Step};
 use egui::{Context, RichText};
 use gk_cli::{CancelToken, Line};
 use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 fn default_parent(shared: &Shared) -> String {
     shared
@@ -28,7 +32,7 @@ fn default_parent(shared: &Shared) -> String {
         .unwrap_or_default()
 }
 
-fn folder_picker(ui: &mut egui::Ui, value: &mut String, title: &str) {
+pub(crate) fn folder_picker(ui: &mut egui::Ui, value: &mut String, title: &str) {
     ui.horizontal(|ui| {
         ui.add(egui::TextEdit::singleline(value).desired_width(ui.available_width() - 90.0));
         if ui.button("Browse…").clicked() {
@@ -62,6 +66,93 @@ fn dir_is_empty(p: &Path) -> bool {
 
 // ---------------------------------------------------------------- clone
 
+/// What a Lore clone was asked to do, to do it again after a login.
+#[derive(Clone)]
+struct LoreClone {
+    url: String,
+    dest: PathBuf,
+    options: gk_lore::CloneOptions,
+}
+
+struct LoreRetry {
+    clone: LoreClone,
+    /// The server refused it for want of a login.
+    refused: Arc<AtomicBool>,
+    /// The user was asked to log in.
+    asked: bool,
+}
+
+impl LoreClone {
+    /// `again` = after a login: a server that still refuses gets reported.
+    fn start(self, ctx: &Context, log: gk_cli::CommandLog, again: bool) -> CloneJob {
+        let created = !self.dest.exists();
+        let parent = self.dest.parent().unwrap_or(&self.dest);
+        let lore = gk_lore::Lore::new(parent, log);
+        let cancel = CancelToken::new();
+        let lines: Arc<Mutex<Vec<String>>> = Arc::default();
+        let refused = Arc::new(AtomicBool::new(false));
+        let (c2, l2, r2, ctx2, me) = (
+            cancel.clone(),
+            lines.clone(),
+            refused.clone(),
+            ctx.clone(),
+            self.clone(),
+        );
+        let task = Task::spawn(ctx, move || {
+            let mut progress = gk_lore::event::Progress::default();
+            lore.clone_repo(&me.url, &me.dest, &me.options, &c2, &mut |e| {
+                if let Some(t) = progress.text(e, std::time::Instant::now()) {
+                    // Only the latest progress line is of interest.
+                    *l2.lock() = vec![t];
+                    ctx2.request_repaint();
+                }
+            })
+            .map_err(|e| {
+                let login = e
+                    .downcast_ref::<gk_lore::LoreError>()
+                    .is_some_and(gk_lore::LoreError::not_authenticated);
+                r2.store(login, Ordering::SeqCst);
+                format!("{e:#}")
+            })
+        });
+        CloneJob {
+            url: self.url.clone(),
+            dest: self.dest.clone(),
+            created,
+            cancel,
+            lines,
+            task,
+            lore: Some(LoreRetry {
+                clone: self,
+                refused,
+                asked: again,
+            }),
+            error: None,
+            finished: false,
+        }
+    }
+}
+
+/// The login a clone waits for.
+pub struct CloneLogin {
+    signin: SignIn,
+    clone: LoreClone,
+}
+
+impl AppDialog for CloneLogin {
+    fn show(&mut self, ctx: &Context, shared: &mut Shared) -> bool {
+        match self.signin.show(ctx) {
+            Step::Open => true,
+            Step::Cancelled => false,
+            Step::Done(_) => {
+                let job = self.clone.clone().start(ctx, shared.log.clone(), true);
+                shared.actions.push(Action::StartClone(Box::new(job)));
+                false
+            }
+        }
+    }
+}
+
 /// A clone running in the background (not a modal): the app shows its
 /// progress in a floating panel, the user keeps working, and the new
 /// repository opens as a tab when it finishes.
@@ -73,6 +164,8 @@ pub struct CloneJob {
     cancel: CancelToken,
     lines: Arc<Mutex<Vec<String>>>,
     task: Task<Result<(), String>>,
+    /// lore keeps a clone it could not finish; git removes it, unless killed.
+    lore: Option<LoreRetry>,
     /// Final error (or "cancelled"), once failed.
     pub error: Option<String>,
     finished: bool,
@@ -90,8 +183,7 @@ impl CloneJob {
             Ok(()) => Ok(self.dest.clone()),
             Err(e) => {
                 let cancelled = self.cancel.is_cancelled();
-                // git removes a failed clone itself, but not when killed.
-                if cancelled && self.created && self.dest.is_dir() {
+                if (cancelled || self.lore.is_some()) && self.created && self.dest.is_dir() {
                     let _ = std::fs::remove_dir_all(&self.dest);
                 }
                 let e = if cancelled {
@@ -102,6 +194,37 @@ impl CloneJob {
                 self.error = Some(e.clone());
                 Err(e)
             }
+        })
+    }
+
+    /// Failed for want of a login the user was not asked for yet.
+    pub fn wants_login(&self) -> bool {
+        self.login_refused() && self.lore.as_ref().is_some_and(|l| !l.asked)
+    }
+
+    /// Failed for want of a login.
+    pub fn login_refused(&self) -> bool {
+        self.finished
+            && self
+                .lore
+                .as_ref()
+                .is_some_and(|l| l.refused.load(Ordering::SeqCst))
+    }
+
+    pub fn ask_login_again(&mut self) {
+        if let Some(l) = &mut self.lore {
+            l.asked = false;
+        }
+    }
+
+    /// The dialog for [`CloneJob::wants_login`], once.
+    pub fn login_dialog(&mut self, log: &gk_cli::CommandLog) -> Option<CloneLogin> {
+        let l = self.lore.as_mut()?;
+        l.asked = true;
+        let what = format!("Cloning {}", l.clone.dest.file_name()?.to_string_lossy());
+        Some(CloneLogin {
+            signin: SignIn::new(&l.clone.url, Some(what), log.clone()),
+            clone: l.clone.clone(),
         })
     }
 
@@ -158,6 +281,128 @@ pub fn parse_sparse_dirs(text: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// Options only a Lore clone has.
+#[derive(Default)]
+struct LoreChoices {
+    some_folders: bool,
+    /// Only some files and what they need, instead.
+    keep: KeepClone,
+    /// The folders of a URL and branch.
+    picker: Option<((String, String), Picker)>,
+    signin: Option<SignIn>,
+    shared_store: bool,
+    /// Whether the volume of a parent folder can share data between files.
+    volume: Option<(String, Option<bool>)>,
+}
+
+impl LoreChoices {
+    fn view(&self) -> gk_lore::View {
+        if let Some(v) = self.keep.view() {
+            return v;
+        }
+        match &self.picker {
+            Some((_, p)) if self.some_folders => gk_lore::View::Folders(p.folders.clone()),
+            _ => gk_lore::View::All,
+        }
+    }
+
+    /// The login the list of folders waits for; false when there is none.
+    fn login(&mut self, ctx: &Context) -> bool {
+        let Some(s) = &mut self.signin else {
+            return false;
+        };
+        match s.show(ctx) {
+            Step::Open => return true,
+            Step::Cancelled => (self.some_folders, self.keep.on) = (false, false),
+            // Asks the server again.
+            Step::Done(_) => {}
+        }
+        self.picker = None;
+        self.signin = None;
+        false
+    }
+
+    fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctl: &mut Ctl,
+        source: (String, String),
+        parent: &str,
+        log: &gk_cli::CommandLog,
+    ) {
+        if !self.keep.on {
+            ui.checkbox(&mut self.some_folders, "Only some folders")
+                .on_hover_text(
+                    "The rest stays in the repository. You can change the choice later.",
+                );
+        }
+        if !self.some_folders {
+            self.keep.show(ui, ctl, &source, log);
+            if self.keep.picker.take_wants_login() {
+                let what = Some("Reading the files".to_string());
+                self.signin = Some(SignIn::new(&source.0, what, log.clone()));
+            }
+        }
+        if self.some_folders {
+            let known = gk_lore::repo::url_name(&source.0).is_some();
+            if self.picker.as_ref().is_some_and(|(s, _)| *s != source) {
+                // Not while the address is being typed.
+                if ui.button("List the folders").clicked() {
+                    self.picker = None;
+                }
+                ctl.invalid();
+            }
+            if self.picker.is_none() && known {
+                let p = Picker::remote(ui.ctx(), &source.0, &source.1, log.clone());
+                self.picker = Some((source.clone(), p));
+            }
+            match &mut self.picker {
+                Some((s, p)) if *s == source => {
+                    p.show(ui);
+                    if p.wants_login() {
+                        let what = Some("Reading the folders".to_string());
+                        self.signin = Some(SignIn::new(&source.0, what, log.clone()));
+                    }
+                    if !p.ready() {
+                        ctl.invalid();
+                    } else if !p.any() {
+                        hint(ui, "Choose at least one folder.");
+                        ctl.invalid();
+                    }
+                }
+                Some(_) => {}
+                None => ctl.invalid(),
+            }
+        }
+        ui.checkbox(
+            &mut self.shared_store,
+            "Share downloaded data with other clones (shared store)",
+        );
+        if self.volume.as_ref().is_none_or(|(p, _)| p != parent) {
+            let shares = gk_lore::volume::shares_blocks(Path::new(parent));
+            self.volume = Some((parent.to_string(), shares));
+        }
+        let shares = self.volume.as_ref().and_then(|v| v.1);
+        hint(
+            ui,
+            if shares == Some(true) {
+                "Recommended here: this volume can share data between files, so more workspaces \
+                 of this repository take seconds and almost no space."
+            } else {
+                "Clones of the same server download everything once, and one can become the \
+                 source of more workspaces."
+            },
+        );
+        if self.shared_store {
+            hint(
+                ui,
+                "Push first what you committed in another clone on this store: a new clone moves \
+                 the branch they share back to the server's revision.",
+            );
+        }
+    }
+}
+
 pub struct CloneRepo {
     url: String,
     parent: Option<String>,
@@ -171,6 +416,11 @@ pub struct CloneRepo {
     sparse_dirs: String,
     submodules: bool,
     branch: String,
+    /// Lore: the name revisions are committed with.
+    identity: String,
+    lore: LoreChoices,
+    /// Whether there is a lore program, as of so many copies installed.
+    lore_found: Option<(u64, bool)>,
 }
 
 impl CloneRepo {
@@ -187,7 +437,26 @@ impl CloneRepo {
             sparse_dirs: String::new(),
             submodules: true,
             branch: String::new(),
+            identity: String::new(),
+            lore: LoreChoices::default(),
+            lore_found: None,
         }
+    }
+
+    fn start_lore(&self, ctx: &Context, shared: &Shared) -> CloneJob {
+        let some = |s: &str| Some(s.trim().to_string()).filter(|s| !s.is_empty());
+        let parent = PathBuf::from(self.parent.clone().unwrap_or_default().trim());
+        LoreClone {
+            url: self.url.trim().to_string(),
+            dest: parent.join(self.name.trim()),
+            options: gk_lore::CloneOptions {
+                branch: some(&self.branch),
+                identity: some(&self.identity),
+                view: self.lore.view(),
+                shared_store: self.lore.shared_store,
+            },
+        }
+        .start(ctx, shared.log.clone(), false)
     }
 
     fn start(&self, ctx: &Context, shared: &Shared) -> CloneJob {
@@ -270,6 +539,7 @@ impl CloneRepo {
             cancel,
             lines,
             task,
+            lore: None,
             error: None,
             finished: false,
         }
@@ -278,7 +548,11 @@ impl CloneRepo {
 
 impl AppDialog for CloneRepo {
     fn show(&mut self, ctx: &Context, shared: &mut Shared) -> bool {
-        let parent = self.parent.get_or_insert_with(|| default_parent(shared));
+        if self.lore.login(ctx) {
+            return true;
+        }
+        let mut parent = self.parent.take().unwrap_or_else(|| default_parent(shared));
+        let lore = gk_lore::is_lore_url(&self.url);
         let (out, ()) = modal(
             ctx,
             "clone",
@@ -294,7 +568,9 @@ impl AppDialog for CloneRepo {
                         let r = ui.add(
                             egui::TextEdit::singleline(&mut self.url)
                                 .desired_width(420.0)
-                                .hint_text("https://github.com/user/repo.git"),
+                                .hint_text(
+                                    "https://github.com/user/repo.git or lore://host:port/name",
+                                ),
                         );
                         ctl.focus(&r);
                         if r.changed() && !self.name_edited {
@@ -304,7 +580,7 @@ impl AppDialog for CloneRepo {
                         ui.label("Parent folder:");
                         ui.vertical(|ui| {
                             ui.set_width(420.0);
-                            folder_picker(ui, parent, "Clone into folder");
+                            folder_picker(ui, &mut parent, "Clone into folder");
                         });
                         ui.end_row();
                         ui.label("Folder name:");
@@ -322,39 +598,67 @@ impl AppDialog for CloneRepo {
                                 .hint_text("default"),
                         );
                         ui.end_row();
-                    });
-                egui::CollapsingHeader::new("Advanced options")
-                    .default_open(self.shallow || self.partial || self.sparse)
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.checkbox(&mut self.shallow, "Shallow clone, depth");
-                            ui.add_enabled(
-                                self.shallow,
-                                egui::DragValue::new(&mut self.depth).range(1..=100_000),
+                        if lore {
+                            ui.label("Commit as:");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.identity)
+                                    .desired_width(420.0)
+                                    .hint_text("name <mail>, for a server without login"),
                             );
-                        });
-                        ui.checkbox(
-                            &mut self.partial,
-                            "Partial clone (download file contents on demand: --filter=blob:none)",
-                        );
-                        ui.checkbox(
-                            &mut self.sparse,
-                            "Sparse checkout (cone): check out only the top-level files and these folders",
-                        );
-                        if self.sparse {
+                            ui.end_row();
+                        }
+                    });
+                if lore {
+                    let tool = crate::lore::tool::installer();
+                    let n = tool.installed();
+                    if self.lore_found.is_none_or(|(seen, _)| seen != n) {
+                        self.lore_found = Some((n, gk_lore::tool::find().is_some()));
+                    }
+                    if !self.lore_found.is_some_and(|f| f.1) {
+                        warning(ui, gk_lore::tool::Missing.to_string());
+                        tool.show(ui, shared.log);
+                        ctl.invalid();
+                    } else {
+                        let source = (self.url.trim().to_string(), self.branch.trim().to_string());
+                        self.lore.show(ui, ctl, source, parent.trim(), shared.log);
+                    }
+                } else {
+                    egui::CollapsingHeader::new("Advanced options")
+                        .default_open(self.shallow || self.partial || self.sparse)
+                        .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                ui.add_space(22.0);
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut self.sparse_dirs)
-                                        .desired_width(400.0)
-                                        .hint_text("folders, e.g. src docs (optional)"),
+                                ui.checkbox(&mut self.shallow, "Shallow clone, depth");
+                                ui.add_enabled(
+                                    self.shallow,
+                                    egui::DragValue::new(&mut self.depth).range(1..=100_000),
                                 );
                             });
-                        }
-                        ui.checkbox(&mut self.submodules, "Recurse submodules");
-                    });
+                            ui.checkbox(
+                                &mut self.partial,
+                                "Partial clone (download file contents on demand: --filter=blob:none)",
+                            );
+                            ui.checkbox(
+                                &mut self.sparse,
+                                "Sparse checkout (cone): check out only the top-level files and these folders",
+                            );
+                            if self.sparse {
+                                ui.horizontal(|ui| {
+                                    ui.add_space(22.0);
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut self.sparse_dirs)
+                                            .desired_width(400.0)
+                                            .hint_text("folders, e.g. src docs (optional)"),
+                                    );
+                                });
+                            }
+                            ui.checkbox(&mut self.submodules, "Recurse submodules");
+                        });
+                }
                 let dest = Path::new(parent.trim()).join(self.name.trim());
                 if self.url.trim().is_empty() || self.name.trim().is_empty() {
+                    ctl.invalid();
+                } else if lore && gk_lore::repo::url_name(&self.url).is_none() {
+                    error(ui, "The URL needs a repository name: lore://host:port/name");
                     ctl.invalid();
                 } else if let Err(e) = check_folder_name(self.name.trim()) {
                     error(ui, e);
@@ -371,8 +675,7 @@ impl AppDialog for CloneRepo {
                         format!("{} already exists and is not empty.", dest.display()),
                     );
                     ctl.invalid();
-                } else if let Some(e) = self
-                    .sparse
+                } else if let Some(e) = (self.sparse && !lore)
                     .then(|| parse_sparse_dirs(&self.sparse_dirs).err())
                     .flatten()
                 {
@@ -389,11 +692,16 @@ impl AppDialog for CloneRepo {
                 }
             },
         );
+        self.parent = Some(parent);
         match out {
             Outcome::None => true,
             Outcome::Cancel => false,
             Outcome::Ok => {
-                let job = self.start(ctx, shared);
+                let job = if lore {
+                    self.start_lore(ctx, shared)
+                } else {
+                    self.start(ctx, shared)
+                };
                 shared.actions.push(Action::StartClone(Box::new(job)));
                 false
             }
@@ -455,6 +763,12 @@ impl AppDialog for InitRepo {
                 let p = Path::new(self.path.trim());
                 if self.path.trim().is_empty() {
                     ctl.invalid();
+                } else if p.join(".lore").is_dir() && !p.join(".git").exists() {
+                    warning(
+                        ui,
+                        "This folder already is a Lore working copy: a git repository will be \
+                         created next to it.",
+                    );
                 } else if p.join(".git").exists() {
                     warning(
                         ui,
@@ -508,10 +822,7 @@ pub struct Bookmark {
 
 impl Bookmark {
     pub fn new(path: PathBuf) -> Self {
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let name = crate::util::repo_name(&path);
         Self {
             path,
             name,

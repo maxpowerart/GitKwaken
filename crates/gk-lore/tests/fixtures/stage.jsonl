@@ -1,0 +1,10 @@
+{"tagName":"fileStageBegin","data":{"pathCount":5}}
+{"tagName":"fileStageProgress","data":{"count":{"directoryModifyCount":0,"directoryAddCount":1,"directoryDeleteCount":0,"directoryMoveCount":0,"fileModifyCount":0,"fileAddCount":0,"fileDeleteCount":0,"fileMoveCount":0,"totalCount":1}}}
+{"tagName":"fileStageFile","data":{"fromPath":"","path":"docs/guide.md","action":"add"}}
+{"tagName":"fileStageFile","data":{"fromPath":"","path":"gone.txt","action":"add"}}
+{"tagName":"fileStageFile","data":{"fromPath":"","path":"docs/old.txt","action":"add"}}
+{"tagName":"fileStageFile","data":{"fromPath":"","path":"assets/hero.bin","action":"add"}}
+{"tagName":"fileStageFile","data":{"fromPath":"","path":"src/main.rs","action":"add"}}
+{"tagName":"fileStageEnd","data":{"count":{"directoryModifyCount":0,"directoryAddCount":3,"directoryDeleteCount":0,"directoryMoveCount":0,"fileModifyCount":0,"fileAddCount":5,"fileDeleteCount":0,"fileMoveCount":0,"totalCount":8}}}
+{"tagName":"fileStageRevision","data":{"repository":"01a2aed3026e70429314d1cc27ae5069","revision":"85d96b66126a0e514a5f5bb848149e33d70ac04fbbe5fc35fd9b9a887ab02cfb"}}
+{"tagName":"complete","data":{"status":0,"error":{"errorCode":0,"message":"","traceLocations":[]}}}

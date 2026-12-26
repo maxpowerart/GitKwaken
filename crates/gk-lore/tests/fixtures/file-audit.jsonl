@@ -1,0 +1,6 @@
+{"tagName":"fileAudit","data":{"repository":"01a2af83f7c076c6888bd9012814c96e","revision":"0000000000000000000000000000000000000000000000000000000000000000","lineFirst":6,"lineLast":6,"outcome":"uncommitted"}}
+{"tagName":"fileAudit","data":{"repository":"01a2af83f7c076c6888bd9012814c96e","revision":"16fac436a4c9754cd9a3f161a7151a57bf2dcb32ed4a032fb6a20e7be5a78b96","lineFirst":5,"lineLast":5,"outcome":"attributed"}}
+{"tagName":"fileAudit","data":{"repository":"01a2af83f7c076c6888bd9012814c96e","revision":"4ba61ec07f8668b0d83977b94712d32e24d48022571558abd7b9d034ef3f4530","lineFirst":2,"lineLast":2,"outcome":"attributed"}}
+{"tagName":"fileAudit","data":{"repository":"01a2af83f7c076c6888bd9012814c96e","revision":"c0720511cce28372d6aff85ff97623d53ca02208d1229e11af80304ac0cb73ff","lineFirst":1,"lineLast":1,"outcome":"attributed"}}
+{"tagName":"fileAudit","data":{"repository":"01a2af83f7c076c6888bd9012814c96e","revision":"c0720511cce28372d6aff85ff97623d53ca02208d1229e11af80304ac0cb73ff","lineFirst":3,"lineLast":4,"outcome":"attributed"}}
+{"tagName":"complete","data":{"status":0,"error":{"errorCode":0,"message":"","traceLocations":[]}}}

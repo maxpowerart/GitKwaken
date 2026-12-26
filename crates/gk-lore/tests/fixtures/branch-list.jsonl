@@ -1,0 +1,5 @@
+{"tagName":"branchListBegin","data":{"location":"local"}}
+{"tagName":"branchListEntry","data":{"location":"local","id":"01a2aed314b871c8ab009af1a28fa26f","name":"feature/one","category":"","latest":"5552e07b27b00e3e294a04df0b53ae056ad5c9987fafe4bf566ddf2cc212db4a","stack":[{"branch":"e726318bbc3fd75ac8733a7e030cc35b","revision":"dfec484dea90dd146ebfc614bd5cf7a0ee67999eb78222c41641113a4424e752"}],"creator":"alice@example.com","created":1798229398713,"isCurrent":true,"archived":false}}
+{"tagName":"branchListEntry","data":{"location":"local","id":"e726318bbc3fd75ac8733a7e030cc35b","name":"main","category":"","latest":"dfec484dea90dd146ebfc614bd5cf7a0ee67999eb78222c41641113a4424e752","stack":[],"creator":"alice@example.com","created":1798229394207,"isCurrent":false,"archived":false}}
+{"tagName":"branchListEnd","data":{"location":"local","count":2}}
+{"tagName":"complete","data":{"status":0,"error":{"errorCode":0,"message":"","traceLocations":[]}}}

@@ -5,40 +5,8 @@ use crate::tab::RepoTab;
 use gk_core::{Head, MessageKind, Snapshot};
 
 pub fn show(ui: &mut egui::Ui, tab: &mut RepoTab, snap: &Snapshot, shared: &mut Shared) {
-    // Error messages pop up above the status bar until dismissed.
-    if !snap.messages.is_empty() {
-        egui::Panel::bottom(egui::Id::new(("messages", &tab.path))).show(ui, |ui| {
-            egui::ScrollArea::vertical()
-                .max_height(140.0)
-                .show(ui, |ui| {
-                    for (i, m) in snap.messages.iter().enumerate().rev() {
-                        let color = match m.kind {
-                            MessageKind::Error => shared.palette.removed_fg,
-                            MessageKind::Info => ui.visuals().text_color(),
-                        };
-                        // Info messages with details (e.g. commit hook output)
-                        // collapse to their first line.
-                        match (m.kind == MessageKind::Info, m.text.split_once('\n')) {
-                            (true, Some((first, rest))) if !rest.trim().is_empty() => {
-                                egui::CollapsingHeader::new(
-                                    egui::RichText::new(first).color(color),
-                                )
-                                .id_salt(("gk-message", i, m.at))
-                                .default_open(rest.lines().count() <= 3)
-                                .show(ui, |ui| {
-                                    ui.label(egui::RichText::new(rest).monospace().small());
-                                });
-                            }
-                            _ => {
-                                ui.colored_label(color, &m.text);
-                            }
-                        }
-                    }
-                });
-            if ui.small_button("Dismiss").clicked() {
-                tab.session.dismiss_messages();
-            }
-        });
+    if messages(ui, &tab.path, &snap.messages, shared.palette) {
+        tab.session.dismiss_messages();
     }
     egui::Panel::bottom(egui::Id::new(("statusbar", &tab.path)))
         .exact_size((24.0 * crate::theme::text_scale(ui.style())).round())
@@ -125,4 +93,48 @@ pub fn show(ui: &mut egui::Ui, tab: &mut RepoTab, snap: &Snapshot, shared: &mut 
                 });
             });
         });
+}
+
+/// The messages panel; returns true when it was dismissed.
+pub fn messages(
+    ui: &mut egui::Ui,
+    path: &std::path::Path,
+    messages: &[gk_core::Message],
+    palette: crate::theme::Palette,
+) -> bool {
+    let mut dismissed = false;
+    // Error messages pop up above the status bar until dismissed.
+    if !messages.is_empty() {
+        egui::Panel::bottom(egui::Id::new(("messages", path))).show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(140.0)
+                .show(ui, |ui| {
+                    for (i, m) in messages.iter().enumerate().rev() {
+                        let color = match m.kind {
+                            MessageKind::Error => palette.removed_fg,
+                            MessageKind::Info => ui.visuals().text_color(),
+                        };
+                        // Info messages with details (e.g. commit hook output)
+                        // collapse to their first line.
+                        match (m.kind == MessageKind::Info, m.text.split_once('\n')) {
+                            (true, Some((first, rest))) if !rest.trim().is_empty() => {
+                                egui::CollapsingHeader::new(
+                                    egui::RichText::new(first).color(color),
+                                )
+                                .id_salt(("gk-message", i, m.at))
+                                .default_open(rest.lines().count() <= 3)
+                                .show(ui, |ui| {
+                                    ui.label(egui::RichText::new(rest).monospace().small());
+                                });
+                            }
+                            _ => {
+                                ui.colored_label(color, &m.text);
+                            }
+                        }
+                    }
+                });
+            dismissed = ui.small_button("Dismiss").clicked();
+        });
+    }
+    dismissed
 }

@@ -71,8 +71,16 @@ jobs:
         if: runner.os != 'Windows'
         run: cargo clippy --workspace --all-targets --locked
 
+      # The tests of gk-lore run against a real server on 127.0.0.1; without the tools they
+      # are skipped, so they are required here.
+      - name: Lore tools for the tests
+        shell: bash
+        run: bash scripts/fetch-lore.sh
+
       - name: test
         run: cargo test --workspace --locked
+        env:
+          GITKWAKEN_REQUIRE_LORE: '1'
 
   icongen:
     name: icon generator builds
