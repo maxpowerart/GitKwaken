@@ -244,13 +244,33 @@ fn ignored_paths_are_not_changes() {
     let ev = load("status-ignored");
     assert_eq!(ev.iter().filter(|e| e.is("filterExclude")).count(), 3);
     let f = Files::from_events(&ev);
-    // A new folder without files in it comes as one entry.
+    assert_eq!(brief(&f.unstaged), [("new.txt", Kind::Untracked)]);
+    assert!(f.staged.is_empty());
+}
+
+#[test]
+fn skip_new_empty_trees_but_keep_files_and_tracked_folder_changes() {
+    let ev = parse_events(
+        r#"{"tagName":"repositoryStatusFile","data":{"path":"Public","type":"directory","action":"add"}}
+{"tagName":"repositoryStatusFile","data":{"path":"Public/sub","type":"directory","action":"add"}}
+{"tagName":"repositoryStatusFile","data":{"path":"Classes","type":"directory","action":"add"}}
+{"tagName":"repositoryStatusFile","data":{"path":"Classes/empty.h","type":"file","action":"add","size":0}}
+{"tagName":"repositoryStatusFile","data":{"path":"old","type":"directory","action":"delete"}}
+{"tagName":"repositoryStatusFile","data":{"path":"explicit","type":"directory","action":"add","flagStaged":true}}
+{"tagName":"repositoryStatusFile","data":{"path":"conflict","type":"directory","action":"add","flagConflictUnresolved":true}}
+{"tagName":"repositoryStatusFile","data":{"path":"merged","type":"directory","action":"add","flagMerged":true}}"#,
+    );
+    let f = Files::from_events(&ev);
+    assert_eq!(brief(&f.staged), [("explicit", Kind::Added)]);
     assert_eq!(
         brief(&f.unstaged),
-        [("empty", Kind::Untracked), ("new.txt", Kind::Untracked)]
+        [
+            ("Classes/empty.h", Kind::Untracked),
+            ("conflict", Kind::Conflict(Conflict::BothModified)),
+            ("merged", Kind::Untracked),
+            ("old", Kind::Deleted),
+        ]
     );
-    assert!(f.unstaged[0].dir && !f.unstaged[1].dir);
-    assert!(f.staged.is_empty());
 }
 
 #[test]

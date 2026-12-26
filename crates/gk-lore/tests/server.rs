@@ -224,7 +224,7 @@ fn commit(l: &Lore, paths: &[&str], message: &str) -> i64 {
     l.commit(message, &c, &mut |_| {}).unwrap().unwrap()
 }
 
-fn kinds(v: &[FileEntry]) -> Vec<(String, Kind)> {
+fn kinds(v: &[gk_lore::FileEntry]) -> Vec<(String, Kind)> {
     v.iter().map(|f| (f.path.clone(), f.kind())).collect()
 }
 
@@ -684,6 +684,54 @@ fn write(l: &Lore, path: &str, text: &str) {
         .fold(l.cwd().to_path_buf(), |p, c| p.join(c));
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
     std::fs::write(p, text).unwrap();
+}
+
+/// New folders without files to commit are no changes, but a deleted folder
+/// is, and one that was staged on purpose.
+#[test]
+fn new_empty_folders() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let (alice, bob) = server.two_users();
+    let c = CancelToken::new();
+    let no = &mut |_: &Event| {};
+    let changes = |l: &Lore| {
+        let f = l.status(true).unwrap().1;
+        let paths = |v: &[gk_lore::FileEntry]| v.iter().map(|f| f.path.clone()).collect::<Vec<_>>();
+        (paths(&f.staged), paths(&f.unstaged))
+    };
+    write(&alice, ".loreignore", "*.obj\n.loreignore\n");
+    write(&alice, "build/x/a.obj", "ignored");
+    std::fs::create_dir_all(alice.cwd().join("empty/inner")).unwrap();
+    assert_eq!(changes(&alice), (vec![], vec![]));
+
+    // Nothing to commit, and nothing in the way of other operations.
+    assert!(alice.commit("Nothing", &c, no).is_err());
+    alice.create_branch("side", &c, no).unwrap();
+    alice.switch_branch("main", &c, no).unwrap();
+    alice.sync(&c, no).unwrap();
+    assert!(alice.cwd().join("empty/inner").is_dir());
+
+    // A file in such a folder counts, and takes only its own folders along.
+    write(&alice, "empty/new.txt", "new");
+    assert_eq!(changes(&alice), (vec![], list(&["empty/new.txt"])));
+    commit(&alice, &["empty/new.txt"], "New file");
+    assert_eq!(changes(&alice), (vec![], vec![]));
+    alice.push(&c, no).unwrap();
+    bob.sync(&c, no).unwrap();
+    assert!(bob.cwd().join("empty/new.txt").is_file());
+    assert!(!bob.cwd().join("empty/inner").exists() && !bob.cwd().join("build").exists());
+
+    // Staged on purpose, with another tool: shown, and can be unstaged.
+    alice.stage(&list(&["empty/inner"]), &c, no).unwrap();
+    assert_eq!(changes(&alice).0, ["empty/inner"]);
+    alice.unstage(&list(&["empty/inner"]), &c, no).unwrap();
+    assert_eq!(changes(&alice), (vec![], vec![]));
+
+    // Without the last file of a folder, the folder itself is still tracked.
+    std::fs::remove_dir_all(bob.cwd().join("empty")).unwrap();
+    assert_eq!(changes(&bob), (vec![], list(&["empty/new.txt"])));
 }
 
 fn names(v: &[TreeNode]) -> Vec<&str> {

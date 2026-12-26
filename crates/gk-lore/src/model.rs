@@ -114,7 +114,7 @@ pub struct FileEntry {
     pub from: Option<String>,
     pub size: u64,
     pub action: Action,
-    /// Only for folders without changed files in them (e.g. a new empty one).
+    /// Only for folders without changed files in them (e.g. a deleted empty one).
     pub dir: bool,
     pub staged: bool,
     /// Conflicted by a merge and not resolved yet.
@@ -174,7 +174,14 @@ impl Files {
                     .map(|(i, _)| f.path[..i].to_string())
             })
             .collect();
-        all.retain(|f| !f.dir || !parents.contains(&f.path));
+        // Staging files creates their parents in Lore. Don't offer new empty
+        // trees (including folders containing only ignored files) to Stage all.
+        // Keep explicit staging, merge work and deletions of tracked folders.
+        all.retain(|f| {
+            !f.dir
+                || (!parents.contains(&f.path)
+                    && (f.action != Action::Add || f.staged || f.unresolved || f.merged))
+        });
         let (staged, unstaged) = all.into_iter().partition(|f| f.staged && !f.unresolved);
         Self { staged, unstaged }
     }
