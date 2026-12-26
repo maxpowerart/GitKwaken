@@ -71,6 +71,8 @@ pub enum Ev {
     /// Lore: never merge these files, always do, or go by the repository's
     /// list (`None`).
     Unmergeable(Vec<String>, Option<bool>),
+    /// Lore: show what this file needs and what needs it.
+    Dependencies(String),
 }
 
 /// Status filter chips: (bit, code, label). A mask of 0 shows everything.
@@ -1192,6 +1194,9 @@ fn lore_menu(ui: &mut Ui, c: &ListCtx, targets: &[String], marks: LoreMarks, out
     }
     ui.separator();
     if let [p] = targets {
+        if ui.button("File dependencies…").clicked() {
+            emit(ui, Ev::Dependencies(p.clone()));
+        }
         if ui.button("Open file").clicked() {
             emit(ui, Ev::Open(p.clone()));
         }

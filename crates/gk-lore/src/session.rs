@@ -16,6 +16,7 @@
 //! [`MAX_LOADS`] at once; one the user has already clicked away from is
 //! skipped.
 
+use crate::branches::Protection;
 use crate::client::{DiffOptions, Lore, LoreError};
 use crate::event::{self, Event};
 use crate::model::{Action, Branch, Files, Lock, Notice, Revision, RevisionDetails, StatusInfo};
@@ -31,7 +32,7 @@ use gk_core::{Load, Message, MessageKind};
 use gk_diff::FileDiff;
 use gk_status::watch;
 use parking_lot::{Condvar, Mutex, RwLock};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -75,6 +76,8 @@ pub struct RemoteInfo {
     pub locks: Vec<Lock>,
     /// Id of the logged-in user, on servers with login.
     pub me: Option<String>,
+    /// Names of the branches the server refuses pushes to.
+    pub protected: HashSet<String>,
     /// Display names of lock owners by id.
     pub names: HashMap<String, String>,
     /// Why there is no (current) answer.
@@ -332,6 +335,8 @@ struct Shared {
     diff: Mutex<Slot<(LoreTarget, u64, DiffOptions), FileDiff>>,
     details: Mutex<Slot<String, RevisionDetails>>,
     unmergeable: Mutex<Slot<MergeKey, MergeRules>>,
+    /// A branch was protected or unprotected here.
+    protection_changed: Arc<AtomicBool>,
     /// Whether to listen to the server; wakes the thread on a change.
     live_on: AtomicBool,
     live_tx: Sender<()>,
@@ -524,6 +529,7 @@ impl LoreSession {
             diff: Mutex::default(),
             details: Mutex::default(),
             unmergeable: Mutex::default(),
+            protection_changed: Arc::default(),
             live_on: AtomicBool::new(false),
             live_tx,
             live_stop: Mutex::new(CancelToken::new()),
@@ -636,6 +642,21 @@ impl LoreSession {
             refresh,
             again: false,
         });
+    }
+
+    /// Makes the server refuse pushes to a branch, or accept them again.
+    pub fn protect_branch(&self, name: String, on: bool) {
+        let changed = self.inner.protection_changed.clone();
+        let label = if on { "Protect" } else { "Unprotect" };
+        self.run_op(
+            format!("{label} {name}"),
+            Refresh::REMOTE,
+            move |l, c, e| {
+                l.protect_branch(&name, on, c, e)?;
+                changed.store(true, Ordering::SeqCst);
+                Ok(String::new())
+            },
+        );
     }
 
     /// Ends the wait of an operation for a login: runs it again, or gives up.
@@ -1083,6 +1104,7 @@ fn name_authors(i: &Shared) {
 }
 
 fn remote_loop(i: &Shared, rx: &Receiver<()>) {
+    let mut protection = Protection::default();
     loop {
         let every = *i.remote_every.lock();
         let _ = match every {
@@ -1116,6 +1138,23 @@ fn remote_loop(i: &Shared, rx: &Receiver<()>) {
         });
         let _ = i.live_tx.send(());
         name_authors(i);
+        let (remote, current) = {
+            let s = i.snap.read();
+            (s.remote.clone(), s.info.branch.clone())
+        };
+        if remote.online() && !i.closed() {
+            let changed = i.protection_changed.swap(false, Ordering::SeqCst);
+            let lore = i.lore.stopped_by(&stop);
+            let p = protection.read(&lore, &remote.branches, &current, changed);
+            if stop.is_cancelled() {
+                // The next round asks about all of them again.
+                i.protection_changed.store(true, Ordering::SeqCst);
+                continue;
+            }
+            if p != remote.protected {
+                i.update(|s| Arc::make_mut(&mut s.remote).protected = p);
+            }
+        }
     }
 }
 

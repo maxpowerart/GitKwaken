@@ -4,11 +4,15 @@
 //! per branch. Shared widgets (file list, diff, table, toolbar buttons) are
 //! the same code as for git.
 
+mod branches;
 mod commit;
+mod compare;
+mod dependencies;
 pub mod dialogs;
 mod files;
 pub mod folders;
 mod history;
+pub mod keep;
 mod locks;
 mod pages;
 mod revision_ops;
@@ -38,6 +42,10 @@ pub enum LoreView {
     FileStatus,
     History,
     Locks,
+    /// Two branches.
+    Compare,
+    /// Of one file.
+    Dependencies,
 }
 
 pub struct LoreTab {
@@ -55,6 +63,8 @@ pub struct LoreTab {
     /// Opened over the view, the last one on top.
     pages: Vec<pages::Page>,
     ops: revision_ops::Ops,
+    compare: compare::CompareState,
+    dependencies: dependencies::DependenciesState,
     pub dialog: Option<LoreDialog>,
     /// The window had the keyboard focus last frame.
     focused: bool,
@@ -85,6 +95,13 @@ pub enum LoreCmd {
     Switch(String),
     Login,
     Folders,
+    KeepFiles,
+    /// Compares a branch with the current one.
+    Compare(Option<String>),
+    Archive(String),
+    Protect(String, bool),
+    /// Lets the shown branch end at the selected revision.
+    Reset,
     Workspaces,
     NewWorkspace,
     Verify,
@@ -150,6 +167,8 @@ impl LoreTab {
             locks: Default::default(),
             pages: Vec::new(),
             ops: Default::default(),
+            compare: Default::default(),
+            dependencies: Default::default(),
             dialog: None,
             focused: true,
             version_ok: false,
@@ -180,6 +199,8 @@ impl LoreTab {
             LoreView::FileStatus => "status",
             LoreView::History => "history",
             LoreView::Locks => "locks",
+            // They need a choice that is not kept.
+            LoreView::Compare | LoreView::Dependencies => "status",
         }
         .into();
         let _ = self.state.save(&self.path);
@@ -245,6 +266,24 @@ impl LoreTab {
                 let d = folders::FoldersDialog::new(&self.session, &snap);
                 self.dialog = Some(LoreDialog::Folders(d));
             }
+            LoreCmd::KeepFiles => {
+                let d = keep::KeepDialog::new(&snap);
+                self.dialog = Some(LoreDialog::KeepFiles(d));
+            }
+            LoreCmd::Compare(source) => {
+                if let Some(s) = source {
+                    self.compare.target = (s != snap.info.branch).then(|| snap.info.branch.clone());
+                    self.compare.source = Some(s);
+                }
+                self.view = LoreView::Compare;
+            }
+            LoreCmd::Archive(b) => {
+                self.dialog = Some(LoreDialog::Archive(branches::Archive::new(b)));
+            }
+            LoreCmd::Protect(branch, on) => {
+                self.dialog = Some(LoreDialog::Protect { branch, on });
+            }
+            LoreCmd::Reset => history::ask_reset(self, &snap),
             LoreCmd::Workspaces => {
                 let d = workspaces::Workspaces::new(ctx, &self.session);
                 self.dialog = Some(LoreDialog::Workspaces(d));
@@ -360,6 +399,8 @@ impl LoreTab {
                 LoreView::FileStatus => files::show(ui, self, &snap, shared),
                 LoreView::History => history::show(ui, self, &snap, shared),
                 LoreView::Locks => locks::show(ui, self, &snap, shared),
+                LoreView::Compare => compare::show(ui, self, &snap, shared),
+                LoreView::Dependencies => dependencies::show(ui, self, &snap, shared),
             }
         });
         if let Some(mut d) = self.dialog.take()
@@ -398,8 +439,26 @@ impl LoreTab {
             ),
             e("Merge…", None, LoreCmd::Merge(None), !merging),
             e(&abort, None, LoreCmd::AbortMerge, merging),
+            e(
+                "Compare branches…",
+                None,
+                LoreCmd::Compare(None),
+                snap.loaded,
+            ),
             None,
             e("Folders on disk…", None, LoreCmd::Folders, snap.loaded),
+            e(
+                "Keep only some files…",
+                None,
+                LoreCmd::KeepFiles,
+                snap.loaded,
+            ),
+            e(
+                "File dependencies…",
+                None,
+                LoreCmd::View(LoreView::Dependencies),
+                snap.loaded,
+            ),
             e("Workspaces…", None, LoreCmd::Workspaces, true),
             e(
                 "New workspace from this one…",
@@ -455,6 +514,17 @@ impl LoreTab {
                 None,
                 LoreCmd::Bisect,
                 self.ops.bisect.is_none() && !snap.unfinished() && snap.info.number > 1,
+            ),
+            e(
+                "Reset the branch to the selected revision…",
+                None,
+                LoreCmd::Reset,
+                !snap.history_query.remote
+                    && snap
+                        .history
+                        .iter()
+                        .skip(1)
+                        .any(|r| Some(&r.hash) == self.history.selected.as_ref()),
             ),
         ]
     }
@@ -514,10 +584,11 @@ impl LoreTab {
                 v.push(Entry {
                     label: format!("Merge {} into {}…", b.name, snap.info.branch),
                     act: None,
-                    cmd: LoreCmd::Merge(Some(b.name)),
+                    cmd: LoreCmd::Merge(Some(b.name.clone())),
                     enabled: true,
                 });
             }
+            v.extend(sidebar::branch_entries(snap, &b));
         }
         v
     }

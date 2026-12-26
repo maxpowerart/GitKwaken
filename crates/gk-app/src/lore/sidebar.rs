@@ -1,7 +1,7 @@
 //! Sidebar of a Lore tab: views, local branches, branches only the server
 //! has.
 
-use super::{LoreCmd, LoreTab, LoreView};
+use super::{Entry, LoreCmd, LoreTab, LoreView};
 use crate::app::Shared;
 use crate::icons::{self, Colors, Icon};
 use egui::{Rect, RichText, Sense, Ui, pos2, vec2};
@@ -31,6 +31,43 @@ pub fn all_branches(snap: &LoreSnapshot) -> Vec<Branch> {
             ..b.clone()
         })
         .collect()
+}
+
+/// What can be done with a branch besides switching and merging.
+pub fn branch_entries(snap: &LoreSnapshot, b: &Branch) -> Vec<Entry> {
+    let current = b.name == snap.info.branch;
+    let protected = snap.remote.protected.contains(&b.name);
+    let server = snap.remote.branches.iter().any(|r| r.name == b.name);
+    let mut v = Vec::new();
+    let mut add = |label: String, cmd| {
+        v.push(Entry {
+            label,
+            act: None,
+            cmd,
+            enabled: true,
+        })
+    };
+    if !current {
+        add(
+            format!("Compare {} with {}", b.name, snap.info.branch),
+            LoreCmd::Compare(Some(b.name.clone())),
+        );
+    }
+    // Protection is kept on the server.
+    if server {
+        let verb = if protected { "Unprotect" } else { "Protect" };
+        add(
+            format!("{verb} {}…", b.name),
+            LoreCmd::Protect(b.name.clone(), !protected),
+        );
+    }
+    if !current && !protected {
+        add(
+            format!("Archive {}…", b.name),
+            LoreCmd::Archive(b.name.clone()),
+        );
+    }
+    v
 }
 
 /// One row: icon, name, right-aligned note. Painted, so long names are cut.
@@ -193,6 +230,12 @@ pub fn show(ui: &mut Ui, tab: &mut LoreTab, snap: &LoreSnapshot, shared: &mut Sh
                         }
                         _ => String::new(),
                     };
+                    let protected = snap.remote.protected.contains(&b.name);
+                    let note = match (protected, note.is_empty()) {
+                        (false, _) => note,
+                        (true, true) => "protected".into(),
+                        (true, false) => format!("protected  {note}"),
+                    };
                     let selected = tab.view == LoreView::History
                         && shown.branch.as_deref().unwrap_or(&snap.info.branch) == b.name;
                     let r = row(
@@ -205,11 +248,17 @@ pub fn show(ui: &mut Ui, tab: &mut LoreTab, snap: &LoreSnapshot, shared: &mut Sh
                         current,
                         shared,
                     )
-                    .on_hover_text(if current {
-                        format!("{} (current branch)", b.name)
-                    } else {
-                        format!("{}\nDouble click to switch to it", b.name)
-                    });
+                    .on_hover_text(
+                        if current {
+                            format!("{} (current branch)", b.name)
+                        } else {
+                            format!("{}\nDouble click to switch to it", b.name)
+                        } + if protected {
+                            "\nProtected: the server refuses pushes to it"
+                        } else {
+                            ""
+                        },
+                    );
                     let query = || HistoryQuery {
                         branch: (!current).then(|| b.name.clone()),
                         remote: on_server,
@@ -233,6 +282,13 @@ pub fn show(ui: &mut Ui, tab: &mut LoreTab, snap: &LoreSnapshot, shared: &mut Sh
                         if ui.add_enabled(free, egui::Button::new(merge)).clicked() {
                             cmd = Some(LoreCmd::Merge(Some(b.name.clone())));
                             ui.close();
+                        }
+                        ui.separator();
+                        for e in branch_entries(snap, b) {
+                            if ui.button(&e.label).clicked() {
+                                cmd = Some(e.cmd);
+                                ui.close();
+                            }
                         }
                         ui.separator();
                         if ui.button("Show history").clicked() {

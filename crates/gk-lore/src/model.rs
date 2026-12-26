@@ -95,7 +95,7 @@ impl Action {
         }
     }
 
-    fn kind(self) -> Kind {
+    pub fn kind(self) -> Kind {
         match self {
             Action::Modify => Kind::Modified,
             Action::Add => Kind::Added,

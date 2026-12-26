@@ -117,7 +117,27 @@ impl LoreError {
                 .map(str::to_string)
                 .unwrap_or_else(|| format!("lore failed with exit code {exit}"));
         }
+        // The place of the error tells more than its message.
+        let at = |what: &str| {
+            failed
+                .and_then(|e| e.get("traceLocations")?.as_array())
+                .is_some_and(|t| t.iter().any(|l| event::str_of(l, "context") == what))
+        };
+        if code == code::NOT_AUTHORIZED && at("protected") {
+            message = "The branch is protected: the server refuses pushes to it.".into();
+        } else if code == code::NOT_AUTHORIZED && at("Not permitted to change branch protection") {
+            message = "You may not change the protection of branches.".into();
+        }
         let hint = match code {
+            code::NOT_AUTHORIZED if at("protected") => {
+                "Your revisions are kept here. Create a branch from them and push that one, or \
+                 ask somebody who may unprotect the branch."
+            }
+            code::NOT_AUTHORIZED if at("Not permitted to change branch protection") => {
+                "The server allows it to whoever made the repository, to administrators and to \
+                 users with the right set-protected."
+            }
+            code::DELETE_PROTECTED => "Unprotect it first.",
             code::BRANCH_ADVANCED => "Sync first, then push again.",
             code::NOT_AUTHENTICATED | code::TOKEN_NOT_FOUND => {
                 "The Lore server wants you to log in."
@@ -286,7 +306,7 @@ pub struct Lore {
     stop: CancelToken,
 }
 
-type OnEvent<'a> = &'a mut (dyn FnMut(&Event) + Send);
+pub type OnEvent<'a> = &'a mut (dyn FnMut(&Event) + Send);
 
 impl Lore {
     pub fn new(cwd: impl Into<PathBuf>, log: CommandLog) -> Self {
@@ -405,7 +425,7 @@ impl Lore {
     }
 
     /// Runs a read that nobody follows.
-    fn read(&self, args: &[&str]) -> Result<Vec<Event>> {
+    pub(crate) fn read(&self, args: &[&str]) -> Result<Vec<Event>> {
         self.run(args, &self.stop, &mut |_| {})
     }
 
@@ -921,7 +941,7 @@ fn view_file(v: &View) -> Result<TempPath> {
 
 /// Splits paths so that each command line stays well below the 32 000
 /// characters Windows allows.
-fn arg_chunks(paths: &[String]) -> Vec<&[String]> {
+pub(crate) fn arg_chunks(paths: &[String]) -> Vec<&[String]> {
     let mut out = Vec::new();
     let (mut start, mut len) = (0, 0);
     for (i, p) in paths.iter().enumerate() {
@@ -1045,6 +1065,19 @@ mod tests {
         let p = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/{name}.jsonl"));
         let ev = event::parse_events(&std::fs::read_to_string(p).unwrap());
         LoreError::new(exit, &ev, "", "")
+    }
+
+    #[test]
+    fn a_push_refused_by_protection() {
+        let e = failure("error-push-protected", 17);
+        assert_eq!(e.code, code::NOT_AUTHORIZED);
+        assert!(!e.not_authenticated(), "a login would not help");
+        assert!(
+            e.message.starts_with("The branch is protected"),
+            "{}",
+            e.message
+        );
+        assert!(e.message.contains("push that one"), "{}", e.message);
     }
 
     #[test]

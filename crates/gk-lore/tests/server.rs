@@ -7,6 +7,8 @@
 //!
 //! The server listens on 127.0.0.1 only; every file is in a temp folder.
 
+#[path = "server/branches.rs"]
+mod branches;
 mod issuer;
 mod revisions;
 
@@ -563,13 +565,18 @@ fn session_follows_the_working_copy() {
 
 /// Logs in as the UI does; the test provider approves after two polls.
 fn login(l: &Lore, url: &str) -> Vec<Event> {
+    login_as(l, url, "ann")
+}
+
+/// The same, for the user the provider was told to log in.
+fn login_as(l: &Lore, url: &str, name: &str) -> Vec<Event> {
     let mut seen = Vec::new();
     let who = l
         .login(Some(url), &CancelToken::new(), &mut |e| {
             seen.push(e.clone())
         })
         .unwrap();
-    assert_eq!(who.as_deref(), Some("ann"));
+    assert_eq!(who.as_deref(), Some(name));
     seen
 }
 

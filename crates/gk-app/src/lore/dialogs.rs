@@ -1,7 +1,9 @@
 //! Dialogs of a Lore tab, and the operations they start.
 
 use super::LoreTab;
+use super::branches::{self, Archive, Reset};
 use super::folders::FoldersDialog;
+use super::keep::KeepDialog;
 use super::signin::{SignIn, Step};
 use super::workspaces::{self, NewWorkspace, Workspaces};
 use crate::dialogs::common::{Outcome, check_branch_name, error, hint, modal, warning};
@@ -30,6 +32,14 @@ pub enum LoreDialog {
     Unlock(Vec<(String, String)>),
     Login(SignIn),
     Folders(FoldersDialog),
+    /// Only some files and what they need.
+    KeepFiles(KeepDialog),
+    Archive(Archive),
+    Reset(Reset),
+    Protect {
+        branch: String,
+        on: bool,
+    },
     Workspaces(Workspaces),
     NewWorkspace(NewWorkspace),
     /// Workspaces whose folders are gone.
@@ -394,6 +404,10 @@ impl LoreDialog {
             }
             LoreDialog::Revision(d) => return d.show(ctx, tab, snap),
             LoreDialog::Folders(d) => d.show(ctx, s, snap),
+            LoreDialog::KeepFiles(d) => d.show(ctx, s, snap),
+            LoreDialog::Archive(d) => d.show(ctx, s, snap),
+            LoreDialog::Reset(d) => d.show(ctx, s, snap),
+            LoreDialog::Protect { branch, on } => branches::protect(ctx, s, snap, branch, *on),
             LoreDialog::NewWorkspace(d) => d.show(ctx, tab, snap),
             LoreDialog::Workspaces(d) => return d.show(ctx, tab),
             LoreDialog::Forget(gone) => workspaces::forget(ctx, s, gone),

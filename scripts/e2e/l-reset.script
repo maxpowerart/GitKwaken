@@ -1,0 +1,17 @@
+# Take back the newest revision: the branch goes to the one before.
+wait 4000
+click 600 173
+wait 300
+key ArrowDown
+wait 1500
+key P ctrl shift
+wait 400
+type Reset the branch to the selected
+wait 900
+key Enter
+wait 1500
+shot $OUT/reset-dialog.png
+click 853 570
+wait 4000
+shot $OUT/reset.png
+exit

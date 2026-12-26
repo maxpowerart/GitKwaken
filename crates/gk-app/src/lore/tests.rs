@@ -1,5 +1,8 @@
 //! Headless frames of a Lore tab over a made-up working copy.
 
+#[path = "tests/branches.rs"]
+mod branches;
+
 use super::*;
 use crate::theme::Palette;
 use gk_lore::{

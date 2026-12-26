@@ -1,0 +1,41 @@
+# Compare a branch, protect main (a push is then refused), archive a branch.
+wait 4000
+key P ctrl shift
+wait 400
+type Compare feature/trees with main
+wait 900
+key Enter
+wait 2000
+click 310 209
+wait 1500
+shot $OUT/compare.png
+key P ctrl shift
+wait 400
+type Protect main
+wait 600
+key Enter
+wait 800
+shot $OUT/protect-dialog.png
+click 804 513
+wait 4000
+shot $OUT/protected.png
+key P ctrl shift
+wait 400
+type Push
+wait 200
+key Enter
+wait 4000
+shot $OUT/push-refused.png
+key Escape
+wait 500
+key P ctrl shift
+wait 400
+type Archive feature/trees
+wait 600
+key Enter
+wait 1500
+shot $OUT/archive-dialog.png
+click 833 562
+wait 4000
+shot $OUT/archived.png
+exit

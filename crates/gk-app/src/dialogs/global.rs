@@ -4,6 +4,7 @@ use super::AppDialog;
 use super::common::*;
 use crate::app::{Action, Shared};
 use crate::lore::folders::Picker;
+use crate::lore::keep::KeepClone;
 use crate::lore::signin::{SignIn, Step};
 use egui::{Context, RichText};
 use gk_cli::{CancelToken, Line};
@@ -284,6 +285,8 @@ pub fn parse_sparse_dirs(text: &str) -> Result<Vec<String>, String> {
 #[derive(Default)]
 struct LoreChoices {
     some_folders: bool,
+    /// Only some files and what they need, instead.
+    keep: KeepClone,
     /// The folders of a URL and branch.
     picker: Option<((String, String), Picker)>,
     signin: Option<SignIn>,
@@ -294,6 +297,9 @@ struct LoreChoices {
 
 impl LoreChoices {
     fn view(&self) -> gk_lore::View {
+        if let Some(v) = self.keep.view() {
+            return v;
+        }
         match &self.picker {
             Some((_, p)) if self.some_folders => gk_lore::View::Folders(p.folders.clone()),
             _ => gk_lore::View::All,
@@ -307,7 +313,7 @@ impl LoreChoices {
         };
         match s.show(ctx) {
             Step::Open => return true,
-            Step::Cancelled => self.some_folders = false,
+            Step::Cancelled => (self.some_folders, self.keep.on) = (false, false),
             // Asks the server again.
             Step::Done(_) => {}
         }
@@ -324,8 +330,19 @@ impl LoreChoices {
         parent: &str,
         log: &gk_cli::CommandLog,
     ) {
-        ui.checkbox(&mut self.some_folders, "Only some folders")
-            .on_hover_text("The rest stays in the repository. You can change the choice later.");
+        if !self.keep.on {
+            ui.checkbox(&mut self.some_folders, "Only some folders")
+                .on_hover_text(
+                    "The rest stays in the repository. You can change the choice later.",
+                );
+        }
+        if !self.some_folders {
+            self.keep.show(ui, ctl, &source, log);
+            if self.keep.picker.take_wants_login() {
+                let what = Some("Reading the files".to_string());
+                self.signin = Some(SignIn::new(&source.0, what, log.clone()));
+            }
+        }
         if self.some_folders {
             let known = gk_lore::repo::url_name(&source.0).is_some();
             if self.picker.as_ref().is_some_and(|(s, _)| *s != source) {

@@ -1,0 +1,10 @@
+{"tagName":"fileDependencyListBegin","data":{"fileCount":2}}
+{"tagName":"fileDependencyListFile","data":{"path":"maps/town.map","entryCount":3}}
+{"tagName":"fileDependencyListEntry","data":{"path":"docs/guide.md","tags":[],"depth":0}}
+{"tagName":"fileDependencyListEntry","data":{"path":"maps/mat.txt","tags":[],"depth":0}}
+{"tagName":"fileDependencyListEntry","data":{"path":"maps/tex.png","tags":[],"depth":1}}
+{"tagName":"fileDependencyListFileEnd","data":{"path":"maps/town.map"}}
+{"tagName":"fileDependencyListFile","data":{"path":"docs/list.txt","entryCount":0}}
+{"tagName":"fileDependencyListFileEnd","data":{"path":"docs/list.txt"}}
+{"tagName":"fileDependencyListEnd","data":{"totalEntryCount":3}}
+{"tagName":"complete","data":{"status":0,"error":{"errorCode":0,"message":"","traceLocations":[]}}}
