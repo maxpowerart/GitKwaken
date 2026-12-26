@@ -281,6 +281,8 @@ pub struct Lore {
     cwd: PathBuf,
     log: CommandLog,
     env: Vec<(OsString, OsString)>,
+    /// Ends reads, which have no cancel of their own.
+    stop: CancelToken,
 }
 
 type OnEvent<'a> = &'a mut (dyn FnMut(&Event) + Send);
@@ -292,6 +294,7 @@ impl Lore {
             cwd: cwd.into(),
             log,
             env: Vec::new(),
+            stop: CancelToken::new(),
         }
     }
 
@@ -392,9 +395,17 @@ impl Lore {
         Err(LoreError::new(exit, &events, &out.stderr_str(), &out.stdout_str()).into())
     }
 
-    /// Runs a read that nobody follows or cancels.
+    /// This client with reads that end when `c` is cancelled.
+    pub(crate) fn stopped_by(&self, c: &CancelToken) -> Self {
+        Self {
+            stop: c.clone(),
+            ..self.clone()
+        }
+    }
+
+    /// Runs a read that nobody follows.
     fn read(&self, args: &[&str]) -> Result<Vec<Event>> {
-        self.run(args, &CancelToken::new(), &mut |_| {})
+        self.run(args, &self.stop, &mut |_| {})
     }
 
     /// Runs `args` on `paths` (relative to the root) through a targets file,
@@ -971,8 +982,16 @@ struct Targets;
 
 impl Targets {
     /// One absolute path per line: relative ones would be resolved from the
-    /// folder of the targets file.
+    /// folder of the targets file. Lore silently skips paths that do not
+    /// start like its current folder, and outside Windows the system tells it
+    /// that folder with every symbolic link resolved.
     fn write(root: &Path, paths: &[String]) -> Result<TempPath> {
+        let real = if cfg!(unix) {
+            root.canonicalize().ok()
+        } else {
+            None
+        };
+        let root = real.as_deref().unwrap_or(root);
         let root = root.to_string_lossy().replace('\\', "/");
         let root = root.trim_end_matches('/');
         let mut text = String::new();

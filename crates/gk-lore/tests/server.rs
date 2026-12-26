@@ -425,7 +425,10 @@ fn wait<T>(s: &LoreSession, what: &str, f: impl Fn(&LoreSnapshot) -> Option<T>) 
         }
         assert!(
             Instant::now() < end,
-            "timeout: {what}; status error {:?}, remote error {:?}, messages {:?}",
+            "timeout: {what}; live {}, asking the server {}, status error {:?}, remote error {:?}, \
+             messages {:?}",
+            snap.live,
+            snap.remote_loading,
             snap.status_error,
             snap.remote.error,
             snap.messages
@@ -891,12 +894,17 @@ fn news_from_the_server() {
     s.set_live(true);
     wait(&s, "switched on", |s| s.live.then_some(()));
 
-    server.stop();
-    wait(&s, "connection lost", |s| {
-        (!s.live && !s.remote.online()).then_some(())
-    });
-    server.run();
-    wait(&s, "connected again", |s| s.live.then_some(()));
+    // Also in the middle of a request: Lore would wait minutes for its answer.
+    for ms in [0, 150, 400] {
+        s.refresh(Refresh::REMOTE);
+        std::thread::sleep(Duration::from_millis(ms));
+        server.stop();
+        wait(&s, "connection lost", |s| {
+            (!s.live && !s.remote.online()).then_some(())
+        });
+        server.run();
+        wait(&s, "connected again", |s| s.live.then_some(()));
+    }
     bob.lock(&list(&["docs/guide.md"]), &c, no).unwrap();
     wait(&s, "lock after that", |s| {
         s.remote
@@ -910,6 +918,56 @@ fn news_from_the_server() {
     let root = alice.cwd().to_path_buf();
     drop(s);
     assert!(gk_lore::client::wait_idle(&root, Duration::from_secs(20)));
+}
+
+/// Lore works with the real path of a folder that is opened through a link.
+#[test]
+fn a_working_copy_behind_a_link() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let (alice, _) = server.two_users();
+    let link = server.path("link");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(alice.cwd(), &link).unwrap();
+    // A junction: symbolic links need more rights on Windows.
+    #[cfg(windows)]
+    {
+        let s = Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([&link, alice.cwd()])
+            .stdout(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(s.success());
+    }
+    let l = server.client(&link);
+    let c = CancelToken::new();
+    let no = &mut |_: &Event| {};
+    let session = LoreSession::open_with(LoreRepo::open(&link).unwrap(), l.clone(), None, || {});
+    wait(&session, "clean", |s| {
+        (s.loaded && s.files.is_clean()).then_some(())
+    });
+    write(&l, "docs/guide.md", "linked\n");
+    write(&l, "new.txt", "new\n");
+    wait(&session, "changes seen", |s| {
+        (s.files.unstaged.len() == 2).then_some(())
+    });
+    let paths = list(&["docs/guide.md", "new.txt"]);
+    l.stage(&paths, &c, no).unwrap();
+    assert_eq!(l.status(true).unwrap().1.staged.len(), 2);
+    l.unstage(&paths, &c, no).unwrap();
+    assert_eq!(l.status(true).unwrap().1.staged.len(), 0);
+    commit(&l, &["new.txt"], "Through the link");
+    l.discard(&list(&["docs/guide.md"]), &c, no).unwrap();
+    assert!(l.status(true).unwrap().1.is_clean());
+    l.push(&c, no).unwrap();
+    l.lock(&paths, &c, no).unwrap();
+    assert_eq!(l.locks().unwrap().len(), 2);
+    l.unlock(&paths, &c, no).unwrap();
+    assert_eq!(l.locks().unwrap().len(), 0);
+    let d = l.diff("new.txt", None, PLAIN);
+    assert!(d.is_ok(), "{d:?}");
 }
 
 #[test]

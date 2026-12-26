@@ -300,6 +300,8 @@ struct Shared {
     live_tx: Sender<()>,
     /// Ends the running listener.
     live_stop: Mutex<CancelToken>,
+    /// Ends the running round of questions to the server.
+    remote_stop: Mutex<CancelToken>,
     loads: Mutex<usize>,
     load_done: Condvar,
     watcher: Mutex<Option<watch::Watcher>>,
@@ -350,6 +352,7 @@ impl Drop for CloseGuard {
         let _ = i.remote_tx.send(());
         let _ = i.live_tx.send(());
         i.live_stop.lock().cancel();
+        i.remote_stop.lock().cancel();
         let _ = i.op_tx.send(OpJob {
             label: String::new(),
             run: None,
@@ -477,6 +480,7 @@ impl LoreSession {
             live_on: AtomicBool::new(false),
             live_tx,
             live_stop: Mutex::new(CancelToken::new()),
+            remote_stop: Mutex::new(CancelToken::new()),
             loads: Mutex::new(0),
             load_done: Condvar::new(),
             watcher: Mutex::new(None),
@@ -711,7 +715,7 @@ fn live_loop(i: &Shared, rx: &Receiver<()>) {
             if on && heard_before && !login {
                 if rx.recv_timeout(pause) == Err(RecvTimeoutError::Timeout) {
                     pause = (pause * 2).min(LISTEN_AGAIN.1);
-                    let _ = i.remote_tx.send(());
+                    ask_again(i);
                 }
             } else if rx.recv().is_err() {
                 return;
@@ -730,6 +734,7 @@ fn live_loop(i: &Shared, rx: &Receiver<()>) {
         let r = i.lore.listen(LISTEN_TIME, &stop, &mut |n| {
             match n {
                 Notice::Listening => {
+                    pause = LISTEN_AGAIN.0;
                     i.update(|s| s.live = true);
                     // Whatever happened in between was not reported.
                     if !std::mem::replace(&mut heard_before, true) {
@@ -759,17 +764,32 @@ fn live_loop(i: &Shared, rx: &Receiver<()>) {
         }
         // Lost or refused. The state of the server is news, too.
         if r.is_ok() && i.live_on.load(Ordering::SeqCst) {
-            let _ = i.remote_tx.send(());
+            ask_again(i);
         }
-        let end = Instant::now() + pause;
+        let ended = Instant::now();
+        let least = ended + LISTEN_AGAIN.0;
+        let most = ended + pause;
         pause = (pause * 2).min(LISTEN_AGAIN.1);
-        while let Some(left) = end.checked_duration_since(Instant::now()) {
-            let _ = rx.recv_timeout(left);
+        loop {
+            let now = Instant::now();
+            // An answer of the server ends the longer pauses.
+            let end = if now < least { least } else { most };
+            if now >= most || now >= least && i.snap.read().remote.online() {
+                break;
+            }
+            let _ = rx.recv_timeout(end - now);
             if i.closed() {
                 return;
             }
         }
     }
+}
+
+/// Asks the server now. A round of questions that still runs may wait for
+/// answers on a lost connection: Lore gives up on those after minutes only.
+fn ask_again(i: &Shared) {
+    i.remote_stop.lock().cancel();
+    let _ = i.remote_tx.send(());
 }
 
 fn load_diff(lore: &Lore, t: &LoreTarget, o: DiffOptions) -> Result<FileDiff> {
@@ -1037,9 +1057,15 @@ fn remote_loop(i: &Shared, rx: &Receiver<()>) {
         if i.closed() {
             return;
         }
+        let stop = CancelToken::new();
+        *i.remote_stop.lock() = stop.clone();
         i.update(|s| s.remote_loading = true);
         let old = i.snap.read().remote.clone();
-        let mut info = load_remote(&i.lore, &old);
+        let mut info = load_remote(&i.lore.stopped_by(&stop), &old);
+        // Whoever cancels a round asks for another one.
+        if stop.is_cancelled() {
+            continue;
+        }
         i.update(|s| {
             // Names may have been added meanwhile.
             info.names
