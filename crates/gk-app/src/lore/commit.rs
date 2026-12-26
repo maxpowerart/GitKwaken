@@ -185,7 +185,10 @@ pub fn show(ui: &mut Ui, tab: &mut LoreTab, snap: &LoreSnapshot, shared: &mut Sh
     } else if want {
         match locked_by_others(snap) {
             v if v.is_empty() => commit(session, cb),
-            v => *dialog = Some(LoreDialog::CommitLocked(v)),
+            v => {
+                let v = files.rules.tell(v);
+                *dialog = Some(LoreDialog::CommitLocked(v));
+            }
         }
     }
 }

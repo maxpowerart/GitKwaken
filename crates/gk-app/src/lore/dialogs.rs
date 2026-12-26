@@ -79,7 +79,20 @@ pub fn free_space(s: &LoreSession) {
 pub fn lock(s: &LoreSession, paths: Vec<String>) {
     let label = format!("Lock {}", super::what(&paths));
     s.run_op(label, Refresh::REMOTE, move |l, c, e| {
-        l.lock(&paths, c, e).map(|_| String::new())
+        let mut taken = 0;
+        l.lock(&paths, c, &mut |ev| {
+            // Lore reports success for files that are locked already.
+            if ev.is("lockFileAcquireBegin") {
+                taken += ev.int("ignored");
+            }
+            e(ev);
+        })?;
+        Ok(match taken {
+            0 => String::new(),
+            _ => {
+                "Some files were locked already, maybe by somebody else: see the Locks view.".into()
+            }
+        })
     });
 }
 

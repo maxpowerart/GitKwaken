@@ -1,0 +1,5 @@
+{"tagName":"fileUnmergeable","data":{"path":"docs/guide.md","unmergeable":true,"source":"file"}}
+{"tagName":"fileUnmergeable","data":{"path":"maps/forest.map","unmergeable":false,"source":"file"}}
+{"tagName":"fileUnmergeable","data":{"path":"maps/town.map","unmergeable":true,"source":"extensionList"}}
+{"tagName":"fileUnmergeable","data":{"path":"notes.txt","unmergeable":false,"source":"neither"}}
+{"tagName":"complete","data":{"status":0,"error":{"errorCode":0,"message":"","traceLocations":[]}}}

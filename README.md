@@ -302,6 +302,13 @@ Linux on x86-64; Lore's Linux build needs glibc 2.39 or newer.
 - **Locks only inform.** Lore lets everybody commit and push a locked file. GitKwaken shows who
   holds a lock, and asks before you commit a file somebody else has locked. A server without
   login cannot tell who that is.
+- **Files that cannot be merged** have a crossed-out merge icon in the file lists; its tooltip says
+  what decided it: the file itself, or the repository's list of extensions. The file menu
+  (Merging) changes that for a file, which stages it. When you change such a file, a row above the
+  commit box says who else has locked it, or offers to lock it when nobody has.
+- **News from the server**: pushes and locks of others show up at once, over a connection each
+  Lore tab keeps open (Settings › General). Without it the server is asked as often as Auto fetch
+  says.
 - **Staging** is per file: Lore commits a staged file as it is on disk at that moment.
 - **Without the server**, status, staging and commits still work; contents of old revisions may
   have to be downloaded.

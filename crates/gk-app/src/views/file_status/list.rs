@@ -68,6 +68,9 @@ pub enum Ev {
     /// Lore: take or give back the locks of these files.
     Lock(Vec<String>),
     Unlock(Vec<String>),
+    /// Lore: never merge these files, always do, or go by the repository's
+    /// list (`None`).
+    Unmergeable(Vec<String>, Option<bool>),
 }
 
 /// Status filter chips: (bit, code, label). A mask of 0 shows everything.
@@ -138,6 +141,13 @@ pub struct LockMark {
 /// Finds the lock on a path.
 pub type LockOf<'a> = &'a dyn Fn(&str) -> Option<LockMark>;
 
+/// What Lore knows about the listed files besides their status.
+#[derive(Clone, Copy)]
+pub struct LoreMarks<'a> {
+    pub lock: LockOf<'a>,
+    pub rules: &'a gk_lore::MergeRules,
+}
+
 /// Inputs for rendering a list.
 pub struct ListCtx<'a> {
     pub side: Side,
@@ -157,7 +167,7 @@ pub struct ListCtx<'a> {
     pub row_pad: f32,
     /// Set for a Lore repository: locks are shown, and the menus offer what
     /// Lore can do instead of the git actions.
-    pub lore: Option<LockOf<'a>>,
+    pub lore: Option<LoreMarks<'a>>,
 }
 
 impl ListState {
@@ -542,7 +552,8 @@ pub fn show(ui: &mut Ui, ls: &mut ListState, c: &ListCtx, out: &mut Vec<Ev>) {
                     );
                     x += 20.0 * k;
                     let (dir, name) = crate::views::diff::split_path(path);
-                    let lock = c.lore.and_then(|f| f(path));
+                    let lock = c.lore.and_then(|m| (m.lock)(path));
+                    let rule = c.lore.and_then(|m| m.rules.get(path));
                     let mut text_rect = rect.intersect(vis);
                     if let Some(l) = &lock {
                         let side = (body_font.size * 1.15).round();
@@ -559,6 +570,20 @@ pub fn show(ui: &mut Ui, ls: &mut ListState, c: &ListCtx, out: &mut Vec<Ev>) {
                                 row_bg,
                             )),
                         );
+                    }
+                    if rule.is_some_and(|r| r.unmergeable) {
+                        let side = (body_font.size * 1.15).round();
+                        let theirs = lock.as_ref().is_some_and(|l| !l.mine);
+                        let color = if theirs { p.conflict } else { p.muted };
+                        crate::lore::unmergeable::badge(
+                            &painter,
+                            Rect::from_center_size(
+                                pos2(text_rect.right() - 4.0 - side / 2.0, cy),
+                                vec2(side, side),
+                            ),
+                            crate::contrast::secondary_on(color, row_bg),
+                        );
+                        text_rect.max.x -= side + 6.0;
                     }
                     let clip = painter.with_clip_rect(text_rect);
                     let g = clip.layout_no_wrap(name.to_string(), body_font.clone(), name_color);
@@ -599,8 +624,9 @@ pub fn show(ui: &mut Ui, ls: &mut ListState, c: &ListCtx, out: &mut Vec<Ev>) {
                             path: path.clone(),
                         });
                     }
-                    let resp = if let Some(l) = lock {
-                        resp.on_hover_text(format!("{path}\n{}", l.text))
+                    let about = crate::lore::unmergeable::hover(lock.as_ref(), rule);
+                    let resp = if let Some(t) = about {
+                        resp.on_hover_text(format!("{path}\n{t}"))
                     } else if c.lore.is_some() && matches!(e.kind, Kind::Conflict(_)) {
                         resp.on_hover_text(format!("{path}\nConflict: resolve it, then commit"))
                     } else if let Kind::Conflict(k) = e.kind {
@@ -894,8 +920,8 @@ fn kind_of<'a>(c: &'a ListCtx, path: &str) -> Option<&'a Entry> {
 }
 
 fn file_menu(ui: &mut Ui, c: &ListCtx, targets: &[String], out: &mut Vec<Ev>) {
-    if let Some(lock_of) = c.lore {
-        return lore_menu(ui, c, targets, lock_of, out);
+    if let Some(marks) = c.lore {
+        return lore_menu(ui, c, targets, marks, out);
     }
     let mut emit = |ui: &mut Ui, ev: Ev| {
         out.push(ev);
@@ -1066,7 +1092,8 @@ fn shortcut_button(ctx: &egui::Context, text: String, act: Act) -> egui::Button<
 }
 
 /// File menu in a Lore repository.
-fn lore_menu(ui: &mut Ui, c: &ListCtx, targets: &[String], lock_of: LockOf, out: &mut Vec<Ev>) {
+fn lore_menu(ui: &mut Ui, c: &ListCtx, targets: &[String], marks: LoreMarks, out: &mut Vec<Ev>) {
+    let lock_of = marks.lock;
     let mut emit = |ui: &mut Ui, ev: Ev| {
         out.push(ev);
         ui.close();
@@ -1160,6 +1187,9 @@ fn lore_menu(ui: &mut Ui, c: &ListCtx, targets: &[String], lock_of: LockOf, out:
             ),
         );
     }
+    if let Some(ev) = crate::lore::unmergeable::menu(ui, marks.rules, targets, conflicts > 0) {
+        emit(ui, ev);
+    }
     ui.separator();
     if let [p] = targets {
         if ui.button("Open file").clicked() {
@@ -1188,8 +1218,8 @@ fn lore_menu(ui: &mut Ui, c: &ListCtx, targets: &[String], lock_of: LockOf, out:
 }
 
 fn dir_menu(ui: &mut Ui, c: &ListCtx, dir: &str, files: &[String], out: &mut Vec<Ev>) {
-    if let Some(lock_of) = c.lore {
-        return lore_menu(ui, c, files, lock_of, out);
+    if let Some(marks) = c.lore {
+        return lore_menu(ui, c, files, marks, out);
     }
     let mut emit = |ui: &mut Ui, ev: Ev| {
         out.push(ev);

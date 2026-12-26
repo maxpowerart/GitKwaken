@@ -17,6 +17,7 @@ pub mod repo;
 pub mod revisions;
 pub mod session;
 pub mod tool;
+pub mod unmergeable;
 pub mod view;
 pub mod volume;
 
@@ -29,4 +30,5 @@ pub use model::{
 pub use repo::{LoreRepo, Store, find_lore_dir, is_lore_url, wants_lore};
 pub use revisions::{Apply, BisectStep, FileRevision, LineRun, Origin};
 pub use session::{LoreSession, LoreSnapshot, LoreTarget, Refresh, RemoteInfo};
+pub use unmergeable::{DecidedBy, MergeRule, MergeRules};
 pub use view::{Folders, View};

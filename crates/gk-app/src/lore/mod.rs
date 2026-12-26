@@ -19,6 +19,7 @@ mod statusbar;
 pub(crate) mod tests;
 pub mod tool;
 mod toolbar;
+pub mod unmergeable;
 pub mod workspaces;
 
 use crate::app::{Action, Shared};

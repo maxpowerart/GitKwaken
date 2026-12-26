@@ -185,6 +185,14 @@ opened; `.git` wins.
   branches, locks: on open, after operations, on request and every "auto fetch" interval) and one
   for write operations. A server that is down therefore never delays the status. Diffs and
   revision details load lazily, as in `Session`.
+- A fourth thread keeps `lore notification subscribe` running (`Lore::listen`) and asks the server
+  again on its notices; while it runs (`LoreSnapshot::live`) the interval is not used. A lost
+  connection is tried again after 2 to 60 seconds, and ends a check of the server that still
+  runs: such a command can hang. The process ends with the tab and the app.
+- `LoreSession::unmergeable` tells which changed files cannot be merged and what decided it.
+  `lore file unmergeable show` fails for all paths when one is not in the staged revision, so
+  deleted and unstaged new files are left out (`unmergeable::has_rule`). `lore/unmergeable.rs` has
+  the badge, the menu and the row about locks; it never locks anything without a click.
 - `gk_lore::View` is what `.lore/view` says: everything, some folders with exceptions, or rules
   that are not shown as folders. The folder tree (`lore/folders.rs`) reads each folder with
   `repository dump` when it is opened; before a clone it reads a temporary `clone --bare`, which

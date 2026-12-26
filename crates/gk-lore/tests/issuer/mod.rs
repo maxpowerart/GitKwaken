@@ -7,8 +7,8 @@ use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair as 
 use serde_json::{Value, json};
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// What the user is asked to type in the browser.
@@ -21,6 +21,8 @@ pub struct Issuer {
     /// `u32::MAX` never approves.
     pending: u32,
     polls: AtomicU32,
+    /// Who logs in next.
+    user: Mutex<String>,
 }
 
 fn b64(data: &[u8]) -> String {
@@ -46,6 +48,7 @@ impl Issuer {
             key: EcdsaKeyPair::from_pkcs8(alg, pkcs8.as_ref(), &rng).unwrap(),
             pending,
             polls: AtomicU32::new(0),
+            user: Mutex::new("ann".into()),
         });
         let s2 = s.clone();
         std::thread::spawn(move || {
@@ -55,6 +58,12 @@ impl Issuer {
             }
         });
         s
+    }
+
+    /// The next login is of `name`, with the id "u-<name>".
+    #[allow(dead_code)] // The example has one user.
+    pub fn set_user(&self, name: &str) {
+        *self.user.lock().unwrap() = name.into();
     }
 
     /// The `[server.auth]` part of a Lore server's configuration.
@@ -71,10 +80,11 @@ impl Issuer {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_secs();
+        let user = self.user.lock().unwrap().clone();
         let head = json!({ "alg": "ES256", "typ": "JWT", "kid": "test" });
         let claims = json!({
-            "iss": self.url, "aud": ["lore-test"], "sub": "u-ann", "name": "Ann",
-            "preferred_username": "ann", "iat": now, "exp": now + 3600,
+            "iss": self.url, "aud": ["lore-test"], "sub": format!("u-{user}"), "name": user,
+            "preferred_username": user, "iat": now, "exp": now + 3600,
             // Where the client may send the token.
             "root_domains": ["127.0.0.1"],
         });
