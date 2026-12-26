@@ -1,0 +1,14 @@
+# History of another branch; its newest revision is made on main too.
+wait 4000
+click 60 219
+wait 3000
+rclick 600 173
+wait 600
+shot $OUT/pick-menu.png
+click 640 266
+wait 800
+shot $OUT/pick-dialog.png
+key Enter ctrl
+wait 5000
+shot $OUT/picked.png
+exit

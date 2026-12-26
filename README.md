@@ -286,6 +286,19 @@ Linux on x86-64; Lore's Linux build needs glibc 2.39 or newer.
   theirs / mark resolved), sync, push, history of any branch with revision numbers, details and
   text diffs, create / switch / merge branches, clone, locks. History imported
   from git shows its original dates (metadata `git-date`).
+- **Revisions**: file history and blame (also of the uncommitted lines), comparison of any two
+  revisions, revert, cherry-pick, and a bisect that takes you to the revision to test. Conflicts
+  wait in File Status. "Restore this revision" makes a new revision with the old files, and Lore
+  puts it on the server at once. The message can be changed only on the newest revision, and only
+  before it is pushed.
+- **Branches**: compare two of them, reset one to an older revision, protect it on the server, or
+  archive it. Lore cannot bring back an archived branch. A server without login lets everybody
+  protect and unprotect a branch; one with a login takes that only from whoever made the
+  repository, an administrator, or somebody with the right `set-protected`.
+- **File dependencies**: Repository › "File dependencies…" shows which files a file needs and which
+  need it, and changes that. "Keep only some files…" and the clone dialog leave just the chosen
+  files and what they need on disk. Lore does not notice new files in such a copy; bring whole
+  folders back to add some.
 - **Only some folders**: the clone dialog lists the repository's folders with their sizes, and
   Repository › "Folders on disk…" changes the choice later. The status bar then says "Partial
   copy". Files that are not on disk are not reported as deleted. Deleting a whole folder in such a
@@ -309,11 +322,12 @@ Linux on x86-64; Lore's Linux build needs glibc 2.39 or newer.
 - **News from the server**: pushes and locks of others show up at once, over a connection each
   Lore tab keeps open (Settings › General). Without it the server is asked as often as Auto fetch
   says.
-- **Staging** is per file: Lore commits a staged file as it is on disk at that moment.
+- **Staging** is per file: Lore commits a staged file as it is on disk at that moment. New folders
+  that are empty or hold only ignored files are not listed.
 - **Without the server**, status, staging and commits still work; contents of old revisions may
   have to be downloaded.
-- **Not there (yet)**: amend, staging of hunks, file history and blame, the merge editor, image
-  previews, archiving branches, links and layers, creating a repository.
+- **Not there (yet)**: adding files to an existing revision, staging of hunks, the merge editor,
+  image previews, links and layers, creating a repository.
 - A folder that is both a git and a Lore working copy opens as git; File › "Open the Lore working
   copy of this folder" opens the other side.
 

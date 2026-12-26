@@ -1,0 +1,29 @@
+# Clone dialog: one file and what it needs.
+wait 3000
+key P ctrl shift
+wait 400
+type Clone repository
+wait 300
+key Enter
+wait 800
+type lore://127.0.0.1:$PORT/files
+key Tab
+key A ctrl
+type $WORK/files/clones
+wait 400
+shot $OUT/clone-choices.png
+click 407 490
+wait 500
+shot $OUT/clone-files-empty.png
+click 600 472
+wait 200
+type maps/town.map
+wait 300
+shot $OUT/clone-files.png
+click 464 547
+wait 5000
+shot $OUT/clone-files-found.png
+click 873 712
+wait 5000
+shot $OUT/clone-files-open.png
+exit

@@ -199,6 +199,22 @@ opened; `.git` wins.
   has the tree but no files. Lore's `clone --root-file` is not used: nothing in such a copy says
   that it is partial, and `status` reports every other file as deleted. For the same reason
   "Stage all" asks first when it would stage 50 or more deletions.
+- `lore/keep.rs` turns chosen files into a view: `file dependency list` finds what they need
+  (before a clone in a temporary `clone --bare`), and the view names every one of them. Lore
+  leaves out what a view does not name, so new files in such a copy are not seen.
+- The protection of a branch is metadata of the branch (`protect`). No notice tells about it, so
+  `gk_lore::branches::Protection` asks again: for the current and new branches in every round, for
+  all of them now and then and after a change made here.
+- Revisions go to Lore as hashes, never as numbers: numbers are counted per branch.
+  `revision restore` commits and pushes in one step, so its dialog checks first that the branch is
+  the same here and on the server. `revision amend` is offered only for the newest revision while
+  it is not on the server.
+- Lore keeps no state of a bisect: it only goes to the middle of a range. The range lives in the
+  tab (`lore/revision_ops.rs`) and is gone with it.
+- Nothing is committed on top of missing tracked folders
+  (`gk_lore::revisions::in_missing_folders`): after a merge, revert or cherry-pick Lore could
+  delete them for everybody. New folders without files to commit are left out of `Files`, except
+  staged ones and those of a merge; deleted tracked folders stay, as this rule needs them.
 - Workspaces (`lore/workspaces.rs`) are Lore's instances. `instance clone --dry-run --allow-copy`
   tells what a new one costs; moving and deleting run from the parent folder, after the tab is
   closed and `gk_lore::client::wait_idle` saw the last command there end.

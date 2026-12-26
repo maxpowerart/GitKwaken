@@ -4,7 +4,7 @@ rclick 600 217
 wait 600
 click 640 234
 wait 3000
-shot $OUT/compare.png
+shot $OUT/compare-revisions.png
 click 281 124
 wait 600
 rclick 600 217

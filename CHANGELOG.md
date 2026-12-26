@@ -19,6 +19,10 @@ user-facing.
   Pushes and locks of others show up at once. Files that cannot be merged are marked, the file
   menu changes which ones are, and GitKwaken warns when somebody else has locked one you changed
   or offers to lock it.
+  File history, blame, comparison of revisions, revert, cherry-pick, restore, bisect and a new
+  message for a revision that is not pushed. Compare, protect, archive and reset branches. See
+  and change which files a file needs, and clone or keep only some files and what they need.
+  New folders that are empty or hold only ignored files are not listed as changes.
 
 ## 1.0.5
 

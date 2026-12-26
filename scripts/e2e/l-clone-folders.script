@@ -11,7 +11,7 @@ key Tab
 key A ctrl
 type $WORK/parts/clones
 wait 400
-click 408 480
+click 408 468
 wait 3000
 click 434 483
 wait 400

@@ -3,7 +3,7 @@ wait 4000
 rclick 300 259
 wait 600
 shot $OUT/file-menu.png
-click 340 427
+click 340 472
 wait 3000
 shot $OUT/file-history.png
 rclick 600 195

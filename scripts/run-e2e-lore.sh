@@ -174,6 +174,23 @@ if want folders; then
     && ok folders || bad folders "$(ls -a "$WORK/parts/ann"; lj parts/ann --offline status --scan)"
 fi
 
+# ---------------------------------------------------------------- only some files
+if want clone-files; then
+  project files
+  mkdir -p "$WORK/files/clones"
+  {
+    l files/ann file dependency add maps/town.map src/player.txt
+    # Lore does not commit a dependency alone: it needs a changed file with it.
+    printf 'town2\0map' > "$WORK/files/ann/maps/town.map"
+    l files/ann stage --scan maps && l files/ann commit "What the town needs" && l files/ann push
+  } >> "$WORK/files.log"
+  run l-clone-files files/ann status
+  c="$WORK/files/clones/files"
+  [ "$(cd "$c" && find . -name .lore -prune -o -type f -print | sort | tr '\n' ' ')" = "./maps/town.map ./src/player.txt " ] \
+    && [[ "$(lj files/clones/files --offline status --scan)" != *repositoryStatusFile* ]] \
+    && ok clone-files || bad clone-files "$(ls -R "$c")"
+fi
+
 # ---------------------------------------------------------------- workspaces
 if want workspace; then
   project spaces
@@ -348,6 +365,40 @@ if want revert; then
   [ "$(number revert/ann)" = 5 ] && [[ "$(message revert/ann)" == *"Take the guide back"* ]] \
     && [[ "$(file revert/ann docs/guide.md)" != *Play* ]] \
     && ok revert || bad revert "$(message revert/ann)"
+fi
+
+# ---------------------------------------------------------------- cherry-pick, restore, message
+if want cherry-pick; then
+  project pick
+  a="$WORK/pick/ann"
+  {
+    l pick/ann branch create trees
+    printf 'trees\n' > "$a/maps/trees.txt"
+    l pick/ann stage --scan maps && l pick/ann commit "Trees"
+    l pick/ann branch switch main
+  } >> "$WORK/pick.log"
+  run l-cherry-pick pick/ann history
+  [ "$(branch pick/ann)" = main ] && [ "$(number pick/ann)" = 4 ] && [ "$(file pick/ann maps/trees.txt)" = "trees " ] \
+    && [[ "$(message pick/ann)" == *'"Trees"'* ]] \
+    && ok cherry-pick || bad cherry-pick "$(branch pick/ann) $(message pick/ann)"
+fi
+
+if want restore; then
+  project restore
+  run l-restore restore/ann history
+  [ "$(number restore/bob --remote)" = 4 ] && [[ "$(message restore/bob --remote)" == *"Restore revision #2"* ]] \
+    && [[ "$(file restore/ann docs/guide.md)" != *Play* ]] \
+    && ok restore || bad restore "$(message restore/bob --remote)"
+fi
+
+if want amend; then
+  project amend
+  printf 'speed = 2\njump = 4\n' > "$WORK/amend/ann/src/player.txt"
+  { l amend/ann stage --scan src && l amend/ann commit "Jmup"; } >> "$WORK/amend.log"
+  run l-amend amend/ann history
+  [ "$(number amend/ann)" = 4 ] && [[ "$(message amend/ann)" == *"Player with better jumps"* ]] \
+    && [ "$(file amend/ann src/player.txt)" = "speed = 2 jump = 4 " ] \
+    && ok amend || bad amend "$(message amend/ann)"
 fi
 
 # ---------------------------------------------------------------- compare, bisect
