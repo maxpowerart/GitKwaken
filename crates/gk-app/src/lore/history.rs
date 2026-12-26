@@ -38,8 +38,22 @@ impl HistoryState {
     }
 }
 
+/// The list: what is here and, by number, what only the server has.
+fn listed(snap: &LoreSnapshot) -> Vec<&Revision> {
+    let mut there = snap.incoming.iter().peekable();
+    let mut out = Vec::with_capacity(snap.history.len() + there.len());
+    for r in snap.history.iter() {
+        while let Some(t) = there.next_if(|t| t.number >= r.number) {
+            out.push(t);
+        }
+        out.push(r);
+    }
+    out.extend(there);
+    out
+}
+
 /// Rows whose text, author, hash or number (`#12`) contains `filter`.
-fn matching(history: &[Revision], filter: &str) -> Vec<usize> {
+fn matching(history: &[&Revision], filter: &str) -> Vec<usize> {
     let f = filter.trim().to_lowercase();
     let number = f.strip_prefix('#').and_then(|n| n.parse::<i64>().ok());
     history
@@ -90,26 +104,28 @@ pub fn show(ui: &mut Ui, tab: &mut LoreTab, snap: &LoreSnapshot, shared: &mut Sh
     if let Some(e) = &snap.history_error {
         ui.colored_label(shared.palette.removed_fg, e);
     }
-    let rows = matching(&snap.history, &tab.history.filter);
+    let all = listed(snap);
+    let rows = matching(&all, &tab.history.filter);
     // Always a selection, so that the details show something.
     let st = &mut tab.history;
     let known = st
         .selected
         .as_ref()
-        .is_some_and(|s| snap.history.iter().any(|r| &r.hash == s));
+        .is_some_and(|s| snap.revision(s).is_some());
     // The newest one stays selected when a commit or sync brings a newer one.
     let newest = snap.history.first().map(|r| r.hash.clone());
     let follow = st.newest != newest && st.selected == st.newest;
     st.newest = newest;
     if (!known || follow) && !snap.history_loading {
-        st.selected = rows.first().map(|&i| snap.history[i].hash.clone());
+        let here = rows.iter().find(|&&i| !snap.is_incoming(&all[i].hash));
+        st.selected = here.or(rows.first()).map(|&i| all[i].hash.clone());
     }
 
     let id = Id::new(("lore-history-split", &tab.path));
     let share = &mut tab.state.layout.list_split;
     let (top, bottom) = split(ui, id, share, true, 80.0);
     in_rect(ui, top, "lore-history-table", |ui| {
-        revisions(ui, tab, snap, shared, &rows)
+        revisions(ui, tab, snap, shared, &all, &rows)
     });
     in_rect(ui, bottom, "lore-history-details", |ui| {
         details(ui, tab, snap, shared)
@@ -191,10 +207,10 @@ fn revisions(
     tab: &mut LoreTab,
     snap: &LoreSnapshot,
     shared: &mut Shared,
+    history: &[&Revision],
     rows: &[usize],
 ) {
     let id = Id::new(("lore-history-list", &tab.path));
-    let history = &snap.history;
     let st = &mut tab.history;
     let n = rows.len();
     let cur = rows
@@ -257,7 +273,7 @@ fn revisions(
     let out = table::virtual_list(ui, id, n, row_h, scroll, |f, range| {
         let c = table::layout_columns(f.x.min, f.x.max, number_w, &cols);
         for row in range {
-            let r = &history[rows[row]];
+            let r = history[rows[row]];
             let rect = f.row_rect(row);
             let bg = table::paint_row_bg(
                 f,
@@ -268,7 +284,11 @@ fn revisions(
                 style.palette,
                 &visuals,
             );
-            let s = style.on(bg);
+            let mut s = style.on(bg);
+            // Only on the server: faded, as in a git history.
+            if snap.is_incoming(&r.hash) {
+                s = s.faded(bg);
+            }
             let cell = |x: Rangef| Rect::from_x_y_ranges(x, rect.y_range());
             let p = f.painter;
             table::cell_text(p, cell(c.graph), format!("#{}", r.number), &s.font, s.muted);
@@ -347,8 +367,9 @@ fn revisions(
                 let q = &snap.history_query;
                 let branch = q.branch.as_ref().unwrap_or(&snap.info.branch);
                 let label = format!("Reset {branch} to this revision…");
-                let newest = history.first().is_some_and(|n| n.hash == r.hash);
-                if ui.add_enabled(!newest, egui::Button::new(label)).clicked() {
+                let newest = snap.history.first().is_some_and(|n| n.hash == r.hash);
+                let on = !newest && !snap.is_incoming(&r.hash);
+                if ui.add_enabled(on, egui::Button::new(label)).clicked() {
                     reset = true;
                     ui.close();
                 }
@@ -482,7 +503,7 @@ fn header(ui: &mut Ui, snap: &LoreSnapshot, shared: &Shared, d: &RevisionDetails
                 ui.label(RichText::new("Parents:").color(muted));
                 ui.horizontal(|ui| {
                     for p in &r.parents {
-                        let n = snap.history.iter().find(|x| &x.hash == p);
+                        let n = snap.revision(p);
                         let short = crate::util::short_id(p);
                         let text = match n {
                             Some(x) => format!("#{} {short}", x.number),
@@ -638,6 +659,7 @@ mod tests {
             rev(2, "Add 12 trees", "Bob"),
             rev(1, "First", "Ann"),
         ];
+        let h: Vec<&Revision> = h.iter().collect();
         assert_eq!(matching(&h, " "), [0, 1, 2]);
         assert_eq!(matching(&h, "LAMP"), [0]);
         assert_eq!(matching(&h, "ann"), [0, 2]);

@@ -265,7 +265,7 @@ pub fn show(ui: &mut Ui, tab: &mut LoreTab, snap: &LoreSnapshot, shared: &mut Sh
 
 /// Shows a revision in the history, if it is in the loaded part.
 pub fn jump(tab: &mut LoreTab, snap: &LoreSnapshot, hash: String) {
-    if snap.history.iter().any(|r| r.hash == hash) {
+    if snap.revision(&hash).is_some() {
         tab.pages.clear();
         tab.view = LoreView::History;
         tab.history.show(hash);

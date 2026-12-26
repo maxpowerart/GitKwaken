@@ -946,6 +946,17 @@ fn news_from_the_server() {
     wait(&s, "push", |s| {
         (s.ahead_behind() == Some((0, 1))).then_some(())
     });
+    // Listed as not here yet, until a sync brings it in.
+    wait(&s, "incoming", |s| {
+        let new: Vec<_> = s.incoming.iter().map(|r| r.summary()).collect();
+        (new == ["Bob's guide"] && s.history.len() == 1).then_some(())
+    });
+    s.run_op("Sync", Refresh::ALL, |l, c, e| {
+        l.sync(c, e).map(|_| String::new())
+    });
+    wait(&s, "synced", |s| {
+        (s.incoming.is_empty() && s.history.len() == 2).then_some(())
+    });
     bob.lock(&list(&["old name.txt"]), &c, no).unwrap();
     wait(&s, "lock", |s| (s.remote.locks.len() == 1).then_some(()));
     bob.unlock(&list(&["old name.txt"]), &c, no).unwrap();
@@ -1183,4 +1194,31 @@ fn a_lock_of_somebody_else() {
     let e = ann.lock(&town, &c, no).unwrap_err();
     assert!(e.to_string().contains("already locked"), "{e}");
     assert_eq!(ann.locks().unwrap()[0].owner.as_deref(), Some("u-bob"));
+}
+
+/// A listener renews a login that runs out meanwhile. Lore looks for that
+/// once a minute; a listener that ends just then loses the login, so
+/// GitKwaken's end half a minute off (`LISTEN_TIME`).
+#[test]
+#[ignore = "takes a minute and a half; run it for a new version of Lore"]
+fn a_listener_keeps_the_login() {
+    if binaries().is_none() {
+        return;
+    }
+    let provider = issuer::Issuer::start(0, 0);
+    provider.short_lived(40);
+    let server = Server::start_with(&provider.server_config()).unwrap();
+    let c = CancelToken::new();
+    let no = &mut |_: &Event| {};
+    let dir = server.path("ann");
+    std::fs::create_dir_all(&dir).unwrap();
+    let ann = server.client(&dir);
+    login(&ann, &server.url());
+    ann.run(&["repository", "create", &server.url()], &c, no)
+        .unwrap();
+    ann.listen(Duration::from_secs(90), &c, &mut |_| {})
+        .unwrap();
+    let renewed = || provider.refreshed.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(renewed(), 1);
+    assert!(!ann.remote_status().unwrap().remote_unauthenticated);
 }

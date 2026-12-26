@@ -23,6 +23,13 @@ pub struct Issuer {
     polls: AtomicU32,
     /// Who logs in next.
     user: Mutex<String>,
+    /// Seconds an access token is valid.
+    life: AtomicU32,
+    /// The refresh token that works now, once they are switched on; each
+    /// works once.
+    refresh: Mutex<Option<u32>>,
+    /// How often a token was refreshed.
+    pub refreshed: AtomicU32,
 }
 
 fn b64(data: &[u8]) -> String {
@@ -49,6 +56,9 @@ impl Issuer {
             pending,
             polls: AtomicU32::new(0),
             user: Mutex::new("ann".into()),
+            life: AtomicU32::new(3600),
+            refresh: Mutex::new(None),
+            refreshed: AtomicU32::new(0),
         });
         let s2 = s.clone();
         std::thread::spawn(move || {
@@ -66,6 +76,14 @@ impl Issuer {
         *self.user.lock().unwrap() = name.into();
     }
 
+    /// Access tokens live for `seconds` from now on, and come with a refresh
+    /// token.
+    #[allow(dead_code)]
+    pub fn short_lived(&self, seconds: u32) {
+        self.life.store(seconds, Ordering::SeqCst);
+        *self.refresh.lock().unwrap() = Some(0);
+    }
+
     /// The `[server.auth]` part of a Lore server's configuration.
     pub fn server_config(&self) -> String {
         format!(
@@ -73,6 +91,10 @@ impl Issuer {
              [server.auth.oidc]\nclient_id = \"lore-cli\"\nscopes = [\"openid\", \"profile\"]\n",
             self.url
         )
+    }
+
+    fn life(&self) -> u32 {
+        self.life.load(Ordering::SeqCst)
     }
 
     fn token(&self) -> String {
@@ -84,7 +106,7 @@ impl Issuer {
         let head = json!({ "alg": "ES256", "typ": "JWT", "kid": "test" });
         let claims = json!({
             "iss": self.url, "aud": ["lore-test"], "sub": format!("u-{user}"), "name": user,
-            "preferred_username": user, "iat": now, "exp": now + 3600,
+            "preferred_username": user, "iat": now, "exp": now + self.life() as u64,
             // Where the client may send the token.
             "root_domains": ["127.0.0.1"],
         });
@@ -100,7 +122,7 @@ impl Issuer {
         format!("{text}.{}", b64(sig.as_ref()))
     }
 
-    fn respond(&self, path: &str) -> (u16, Value) {
+    fn respond(&self, path: &str, form: &str) -> (u16, Value) {
         let u = &self.url;
         match path {
             "/.well-known/openid-configuration" => (
@@ -139,17 +161,26 @@ impl Issuer {
                 )
             }
             "/token" => {
-                if self.polls.fetch_add(1, Ordering::SeqCst) < self.pending {
+                let mut refresh = self.refresh.lock().unwrap();
+                if form.contains("grant_type=refresh_token") {
+                    let good = refresh.map(|n| format!("refresh_token=refresh-{n}"));
+                    if !good.is_some_and(|g| form.split('&').any(|p| p == g)) {
+                        return (400, json!({ "error": "invalid_grant" }));
+                    }
+                    self.refreshed.fetch_add(1, Ordering::SeqCst);
+                } else if self.polls.fetch_add(1, Ordering::SeqCst) < self.pending {
                     return (400, json!({ "error": "authorization_pending" }));
                 }
                 let t = self.token();
-                (
-                    200,
-                    json!({
-                        "access_token": t, "id_token": t,
-                        "token_type": "Bearer", "expires_in": 3600,
-                    }),
-                )
+                let mut answer = json!({
+                    "access_token": t, "id_token": t,
+                    "token_type": "Bearer", "expires_in": self.life(),
+                });
+                if let Some(n) = refresh.as_mut() {
+                    *n += 1;
+                    answer["refresh_token"] = format!("refresh-{n}").into();
+                }
+                (200, answer)
             }
             _ => (404, json!({ "error": "not_found" })),
         }
@@ -171,9 +202,10 @@ impl Issuer {
                 len = v.trim().parse().unwrap_or(0);
             }
         }
-        let _ = r.take(len).read_to_end(&mut Vec::new());
+        let mut form = Vec::new();
+        let _ = r.take(len).read_to_end(&mut form);
         let path = first.split_whitespace().nth(1).unwrap_or("/");
-        let (status, body) = self.respond(path);
+        let (status, body) = self.respond(path, &String::from_utf8_lossy(&form));
         let body = body.to_string();
         let _ = write!(
             c,
