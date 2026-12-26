@@ -64,15 +64,24 @@ impl Drop for Server {
 }
 
 /// A port free for both TCP and UDP.
+///
+/// Windows hands out ports in order and may reserve whole ranges for one of the two protocols
+/// (Hyper-V does), so a search that asks only TCP can walk through such a range and find nothing.
 fn free_port() -> u16 {
-    for _ in 0..50 {
-        let t = TcpListener::bind("127.0.0.1:0").unwrap();
+    let local = |port| ("127.0.0.1", port);
+    for _ in 0..500 {
+        let t = TcpListener::bind(local(0)).unwrap();
         let p = t.local_addr().unwrap().port();
-        if UdpSocket::bind(("127.0.0.1", p)).is_ok() {
+        if UdpSocket::bind(local(p)).is_ok() {
+            return p;
+        }
+        let u = UdpSocket::bind(local(0)).unwrap();
+        let p = u.local_addr().unwrap().port();
+        if TcpListener::bind(local(p)).is_ok() {
             return p;
         }
     }
-    panic!("no free port");
+    panic!("no port is free for both TCP and UDP");
 }
 
 impl Server {
