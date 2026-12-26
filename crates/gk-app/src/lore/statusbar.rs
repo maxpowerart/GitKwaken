@@ -51,6 +51,8 @@ pub fn show(ui: &mut egui::Ui, tab: &mut LoreTab, snap: &LoreSnapshot, shared: &
                     let r = ui.label(RichText::new(server_text(snap)).color(p.muted));
                     if let Some(e) = &snap.remote.error {
                         r.on_hover_text(e);
+                    } else if snap.live {
+                        r.on_hover_text("Pushes and locks of others show up here at once");
                     }
                 }
                 if snap.view.is_partial() {

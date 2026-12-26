@@ -2,7 +2,7 @@
 
 use crate::event::{Event, flag_of, int_of, str_of};
 use gk_status::{Conflict, Kind};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 /// A missing revision is written as 64 zeros.
@@ -532,14 +532,6 @@ impl Notice {
             _ => return None,
         })
     }
-}
-
-/// Paths Lore says cannot be merged.
-pub fn unmergeable(ev: &[Event]) -> HashSet<String> {
-    ev.iter()
-        .filter(|e| e.is("fileUnmergeable") && e.flag("unmergeable"))
-        .map(|e| e.str("path").replace('\\', "/"))
-        .collect()
 }
 
 /// The default shared store of `server` in the output of `shared-store info`.

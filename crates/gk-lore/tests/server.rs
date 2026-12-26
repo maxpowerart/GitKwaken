@@ -425,7 +425,8 @@ fn wait<T>(s: &LoreSession, what: &str, f: impl Fn(&LoreSnapshot) -> Option<T>) 
         }
         assert!(
             Instant::now() < end,
-            "timeout: {what}; status error {:?}, remote error {:?}, messages {:?}",
+            "timeout: {what}; live {}, status error {:?}, remote error {:?}, messages {:?}",
+            snap.live,
             snap.status_error,
             snap.remote.error,
             snap.messages
@@ -935,11 +936,16 @@ fn files_that_cannot_be_merged() {
             .unmergeable(&paths, offline)
             .unwrap()
             .into_iter()
+            .filter(|(_, r)| r.unmergeable)
+            .map(|(p, _)| p)
             .collect();
         v.sort();
         v
     };
     assert_eq!(of(false), ["town.map"], "by the list of extensions");
+    let by = |p: &str| bob.unmergeable(&paths, false).unwrap()[p].by;
+    assert_eq!(by("town.map"), DecidedBy::List);
+    assert_eq!(by("docs/guide.md"), DecidedBy::Nothing);
     // A decision of its own, against the list and back to it.
     let guide = list(&["docs/guide.md"]);
     bob.set_unmergeable(&guide, Some(true), &c, no).unwrap();
@@ -952,6 +958,7 @@ fn files_that_cannot_be_merged() {
     bob.set_unmergeable(&list(&["town.map"]), Some(false), &c, no)
         .unwrap();
     assert_eq!(of(true), ["docs/guide.md"]);
+    assert_eq!(by("town.map"), DecidedBy::File);
     bob.set_unmergeable(&paths, None, &c, no).unwrap();
     assert_eq!(of(false), ["town.map"]);
 
@@ -961,6 +968,90 @@ fn files_that_cannot_be_merged() {
     let snap = wait(&s, "changes", |s| {
         (s.remote.online() && s.files.len() == 2).then(|| s.clone())
     });
-    let marked = loaded("unmergeable", || s.unmergeable(&snap));
-    assert_eq!(marked.iter().collect::<Vec<_>>(), ["town.map"]);
+    let marked = |snap: &LoreSnapshot| {
+        let rules = loaded("unmergeable", || s.unmergeable(snap));
+        let mut v: Vec<String> = rules
+            .iter()
+            .filter(|(_, r)| r.unmergeable)
+            .map(|(p, _)| p.clone())
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(marked(&snap), ["town.map"]);
+
+    // Another decision for a file that is staged already is seen, and files
+    // Lore has no rule for (deleted, or new and not staged) hide no others.
+    let expect = |what: &str, files: usize, paths: &[&str]| {
+        wait(&s, what, |snap| {
+            (snap.files.len() == files && marked(snap) == paths).then_some(())
+        });
+    };
+    let decide = |d: Option<bool>| {
+        let paths = list(&["docs/guide.md"]);
+        s.run_op("Decide", Refresh::FILES, move |l, c, e| {
+            l.set_unmergeable(&paths, d, c, e).map(|_| String::new())
+        });
+    };
+    decide(Some(true));
+    expect("decided", 2, &["docs/guide.md", "town.map"]);
+    decide(Some(false));
+    expect("decided again", 2, &["town.map"]);
+    write(&bob, "forest.map", "new");
+    std::fs::remove_file(bob.cwd().join("old name.txt")).unwrap();
+    expect("deleted and new", 4, &["town.map"]);
+    s.run_op("Stage", Refresh::FILES, |l, c, e| {
+        let paths = list(&["forest.map", "old name.txt"]);
+        l.stage(&paths, c, e).map(|_| String::new())
+    });
+    expect("staged", 4, &["forest.map", "town.map"]);
+}
+
+/// On a server with login a lock has an owner, who shows up at once, and
+/// nobody else gets it.
+#[test]
+fn a_lock_of_somebody_else() {
+    if binaries().is_none() {
+        return;
+    }
+    let provider = issuer::Issuer::start(0, 0);
+    let server = Server::start_with(&provider.server_config()).unwrap();
+    let c = CancelToken::new();
+    let no = &mut |_: &Event| {};
+    let url = server.url();
+    let user = |name: &str| {
+        let dir = server.path(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let l = server
+            .client(&dir)
+            .env("LORE_AUTH_PATH", server.path(&format!("auth-{name}")));
+        provider.set_user(name);
+        l.login(Some(&url), &c, &mut |_| {}).unwrap();
+        l
+    };
+    let ann = user("ann");
+    ann.run(&["repository", "create", &url], &c, no).unwrap();
+    write(&ann, "town.map", "1");
+    commit(&ann, &["town.map"], "Town");
+    ann.push(&c, no).unwrap();
+    let bob = user("bob");
+    bob.clone_repo(&url, bob.cwd(), &CloneOptions::default(), &c, no)
+        .unwrap();
+
+    let s = LoreSession::open_with(LoreRepo::open(ann.cwd()).unwrap(), ann.clone(), None, || {});
+    s.set_live(true);
+    wait(&s, "listening", |s| s.live.then_some(()));
+    let town = list(&["town.map"]);
+    bob.lock(&town, &c, no).unwrap();
+    let r = wait(&s, "bob's lock", |s| {
+        s.remote
+            .lock_of(&s.info.branch_id, "town.map")
+            .map(|_| s.remote.clone())
+    });
+    assert!(!r.is_mine(&r.locks[0]));
+    assert_eq!(r.locks[0].owner.as_deref(), Some("u-bob"));
+
+    let e = ann.lock(&town, &c, no).unwrap_err();
+    assert!(e.to_string().contains("already locked"), "{e}");
+    assert_eq!(ann.locks().unwrap()[0].owner.as_deref(), Some("u-bob"));
 }

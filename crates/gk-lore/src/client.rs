@@ -3,15 +3,16 @@
 use crate::event::{self, Event, code};
 use crate::model::{
     Branch, CopyPlan, Files, Instance, Lock, Notice, Revision, RevisionDetails, StatusInfo,
-    TreeNode, conflicts, has_conflicts, patch_of, unmergeable, user_names,
+    TreeNode, conflicts, has_conflicts, patch_of, user_names,
 };
 use crate::tool;
+use crate::unmergeable::{self, MergeRules};
 use crate::view::View;
 use anyhow::{Context as _, Result, anyhow};
 use gk_cli::{CancelToken, CommandLog, Line, run_command_streaming};
 use gk_diff::FileDiff;
 use parking_lot::{Condvar, Mutex};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -281,6 +282,8 @@ pub struct Lore {
     cwd: PathBuf,
     log: CommandLog,
     env: Vec<(OsString, OsString)>,
+    /// Ends the reads of this handle.
+    stop: CancelToken,
 }
 
 type OnEvent<'a> = &'a mut (dyn FnMut(&Event) + Send);
@@ -292,6 +295,15 @@ impl Lore {
             cwd: cwd.into(),
             log,
             env: Vec::new(),
+            stop: CancelToken::new(),
+        }
+    }
+
+    /// The same handle, whose reads end when `c` is cancelled.
+    pub fn stopped_by(&self, c: &CancelToken) -> Self {
+        Self {
+            stop: c.clone(),
+            ..self.clone()
         }
     }
 
@@ -392,9 +404,9 @@ impl Lore {
         Err(LoreError::new(exit, &events, &out.stderr_str(), &out.stdout_str()).into())
     }
 
-    /// Runs a read that nobody follows or cancels.
+    /// Runs a read that nobody follows.
     fn read(&self, args: &[&str]) -> Result<Vec<Event>> {
-        self.run(args, &CancelToken::new(), &mut |_| {})
+        self.run(args, &self.stop, &mut |_| {})
     }
 
     /// Runs `args` on `paths` (relative to the root) through a targets file,
@@ -528,15 +540,16 @@ impl Lore {
         Ok(TreeNode::from_events(&self.read(&args)?, path))
     }
 
-    /// Which of `paths` cannot be merged, by their own setting or the
-    /// repository's list of extensions.
-    pub fn unmergeable(&self, paths: &[String], offline: bool) -> Result<HashSet<String>> {
+    /// Whether `paths` can be merged, by their own setting or the
+    /// repository's list of extensions. Fails when one of them is not in the
+    /// staged revision, see [`unmergeable::has_rule`].
+    pub fn unmergeable(&self, paths: &[String], offline: bool) -> Result<MergeRules> {
         let mut args = vec!["file", "unmergeable", "show"];
         if offline {
             args.insert(0, "--offline");
         }
         let ev = self.run_on(&args, paths, &CancelToken::new(), &mut |_| {})?;
-        Ok(unmergeable(&ev))
+        Ok(unmergeable::from_events(&ev))
     }
 
     /// Reports what happens on the server, until `c` is cancelled, `time` is

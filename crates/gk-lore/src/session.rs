@@ -21,6 +21,7 @@ use crate::event::{self, Event};
 use crate::model::{Action, Branch, Files, Lock, Notice, Revision, RevisionDetails, StatusInfo};
 use crate::repo::LoreRepo;
 use crate::tool;
+use crate::unmergeable::{self, MergeRules};
 use crate::view::View;
 use anyhow::Result;
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
@@ -30,7 +31,7 @@ use gk_core::{Load, Message, MessageKind};
 use gk_diff::FileDiff;
 use gk_status::watch;
 use parking_lot::{Condvar, Mutex, RwLock};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -251,9 +252,27 @@ struct OpJob {
     again: bool,
 }
 
-/// The tracked files asked about, whether they are staged (a new decision
-/// is), the revision, and whether the server could be asked.
-type MergeKey = (Vec<(String, bool)>, Option<String>, bool);
+/// The files asked about, the staged revision (a new decision makes another
+/// one), the revision, and whether the server could be asked.
+type MergeKey = (Vec<String>, Option<String>, Option<String>, bool);
+
+fn merge_key(snap: &LoreSnapshot) -> MergeKey {
+    let files = &snap.files;
+    let paths = files
+        .staged
+        .iter()
+        .chain(&files.unstaged)
+        .filter(|f| unmergeable::has_rule(f))
+        .map(|f| f.path.clone())
+        .collect();
+    let i = &snap.info;
+    (
+        paths,
+        i.staged.clone(),
+        i.revision.clone(),
+        snap.remote.online(),
+    )
+}
 
 struct Slot<K, V> {
     key: Option<K>,
@@ -294,12 +313,14 @@ struct Shared {
     remote_every: Mutex<Option<Duration>>,
     diff: Mutex<Slot<(LoreTarget, u64, DiffOptions), FileDiff>>,
     details: Mutex<Slot<String, RevisionDetails>>,
-    unmergeable: Mutex<Slot<MergeKey, HashSet<String>>>,
+    unmergeable: Mutex<Slot<MergeKey, MergeRules>>,
     /// Whether to listen to the server; wakes the thread on a change.
     live_on: AtomicBool,
     live_tx: Sender<()>,
     /// Ends the running listener.
     live_stop: Mutex<CancelToken>,
+    /// Ends the running check of the server.
+    check_stop: Mutex<CancelToken>,
     loads: Mutex<usize>,
     load_done: Condvar,
     watcher: Mutex<Option<watch::Watcher>>,
@@ -350,6 +371,7 @@ impl Drop for CloseGuard {
         let _ = i.remote_tx.send(());
         let _ = i.live_tx.send(());
         i.live_stop.lock().cancel();
+        i.check_stop.lock().cancel();
         let _ = i.op_tx.send(OpJob {
             label: String::new(),
             run: None,
@@ -425,10 +447,20 @@ impl LoreSession {
     }
 
     /// A session without threads that shows `snap` and knows the details of
-    /// one revision, for UI tests.
-    pub fn fixed(repo: LoreRepo, snap: LoreSnapshot, details: RevisionDetails) -> Self {
+    /// one revision and which files can be merged, for UI tests.
+    pub fn fixed(
+        repo: LoreRepo,
+        snap: LoreSnapshot,
+        details: RevisionDetails,
+        rules: MergeRules,
+    ) -> Self {
         let lore = Lore::new(&repo.root, CommandLog::default());
         let (s, _) = Self::build(repo, lore, None, || {});
+        *s.inner.unmergeable.lock() = Slot {
+            key: Some(merge_key(&snap)),
+            value: Some(Load::Ready(Arc::new(rules))),
+            ticket: 0,
+        };
         *s.inner.snap.write() = snap;
         *s.inner.details.lock() = Slot {
             key: Some(details.revision.hash.clone()),
@@ -477,6 +509,7 @@ impl LoreSession {
             live_on: AtomicBool::new(false),
             live_tx,
             live_stop: Mutex::new(CancelToken::new()),
+            check_stop: Mutex::default(),
             loads: Mutex::new(0),
             load_done: Condvar::new(),
             watcher: Mutex::new(None),
@@ -648,26 +681,18 @@ impl LoreSession {
         )
     }
 
-    /// Which changed files cannot be merged. New files have no decision yet,
-    /// but the repository's list of extensions covers them once committed.
-    pub fn unmergeable(&self, snap: &LoreSnapshot) -> Load<HashSet<String>> {
-        let files: Vec<(String, bool)> = snap
-            .files
-            .staged
-            .iter()
-            .chain(&snap.files.unstaged)
-            .filter(|f| !f.dir && f.action != Action::Add)
-            .map(|f| (f.path.clone(), f.staged))
-            .collect();
-        if files.is_empty() {
+    /// Which changed files can be merged. Lore knows no rule of deleted files
+    /// and of new ones that are not staged: those are missing.
+    pub fn unmergeable(&self, snap: &LoreSnapshot) -> Load<MergeRules> {
+        let key = merge_key(snap);
+        if key.0.is_empty() {
             return Load::Ready(Arc::default());
         }
-        let paths: Vec<String> = files.iter().map(|f| f.0.clone()).collect();
-        let online = snap.remote.online();
+        let (paths, online) = (key.0.clone(), key.3);
         load(
             &self.inner,
             |s| &s.unmergeable,
-            (files, snap.info.revision.clone(), online),
+            key,
             move |lore| lore.unmergeable(&paths, !online),
         )
     }
@@ -757,8 +782,13 @@ fn live_loop(i: &Shared, rx: &Receiver<()>) {
         if started.elapsed() >= LISTEN_TIME {
             continue;
         }
-        // Lost or refused. The state of the server is news, too.
-        if r.is_ok() && i.live_on.load(Ordering::SeqCst) {
+        // Lost or refused. The state of the server is news, too; lore may also
+        // report a loss as a failure. A server that never took a listener is
+        // left to the interval.
+        if (r.is_ok() || heard_before) && i.live_on.load(Ordering::SeqCst) {
+            // A command that was talking to a server when it went away may
+            // hang for minutes: ask anew instead of waiting for it.
+            i.check_stop.lock().cancel();
             let _ = i.remote_tx.send(());
         }
         let end = Instant::now() + pause;
@@ -1039,7 +1069,13 @@ fn remote_loop(i: &Shared, rx: &Receiver<()>) {
         }
         i.update(|s| s.remote_loading = true);
         let old = i.snap.read().remote.clone();
-        let mut info = load_remote(&i.lore, &old);
+        let stop = CancelToken::new();
+        *i.check_stop.lock() = stop.clone();
+        let mut info = load_remote(&i.lore.stopped_by(&stop), &old);
+        // Whoever stops a check asks for the next one.
+        if stop.is_cancelled() {
+            continue;
+        }
         i.update(|s| {
             // Names may have been added meanwhile.
             info.names

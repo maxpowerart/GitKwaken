@@ -16,6 +16,9 @@ user-facing.
   A clone shows its speed, and totals and the time left once Lore has counted all files.
   Clone only some folders and change the choice later, keep the downloaded data of several
   clones in one shared store, and make, move and delete workspaces of a repository.
+  Pushes and locks of others show up at once. Files that cannot be merged are marked, the file
+  menu changes which ones are, and GitKwaken warns when somebody else has locked one you changed
+  or offers to lock it.
 
 ## 1.0.5
 

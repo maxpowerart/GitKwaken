@@ -264,6 +264,21 @@ if want lock; then
   [[ "$(lj lock/bob lock query)" != *maps/town.map* ]] && ok unlock || bad unlock "$(lj lock/bob lock query)"
 fi
 
+# ---------------------------------------------------------------- files that cannot be merged
+if want unmergeable; then
+  project never
+  l never/ann repository metadata set unmergeable .map >> "$WORK/never.log"
+  printf 'town2' > "$WORK/never/ann/maps/town.map"
+  run l-unmergeable-lock never/ann status
+  [[ "$(lj never/bob lock query)" == *maps/town.map* ]] \
+    && ok unmergeable-lock || bad unmergeable-lock "$(lj never/bob lock query)"
+  printf 'My guide\n' > "$WORK/never/ann/docs/guide.md"
+  run l-unmergeable-set never/ann status
+  rule=$(lj never/ann file unmergeable show docs/guide.md)
+  [[ "$rule" == *'"unmergeable":true,"source":"file"'* ]] \
+    && ok unmergeable-set || bad unmergeable-set "$rule"
+fi
+
 # ---------------------------------------------------------------- history
 if want history; then
   project history

@@ -7,7 +7,7 @@ use super::{LoreTab, what};
 use crate::app::Shared;
 use crate::views::diff::DiffView;
 use crate::views::file_status::dnd::{self, DragFiles};
-use crate::views::file_status::list::{self, Ev, ListCtx, ListState, LockMark, Side};
+use crate::views::file_status::list::{self, Ev, ListCtx, ListState, LockMark, LoreMarks, Side};
 use crate::views::file_status::{HeaderAct, list_header, reveal, top_row};
 use egui::{Id, RichText, Sense, Ui};
 use gk_core::MessageKind;
@@ -48,6 +48,7 @@ struct Lane {
 #[derive(Default)]
 pub struct FilesState {
     pub commit: CommitBox,
+    pub rules: super::unmergeable::Rules,
     diff: DiffView,
     staged: Lane,
     unstaged: Lane,
@@ -218,6 +219,7 @@ pub fn lock_mark(snap: &LoreSnapshot, path: &str) -> Option<LockMark> {
 
 pub fn show(ui: &mut Ui, tab: &mut LoreTab, snap: &LoreSnapshot, shared: &mut Shared) {
     tab.files.sync(snap, tab.state.file_view_tree);
+    tab.files.rules.sync(&tab.session, snap);
     let key = tab.path.clone();
     egui::Panel::top(Id::new(("fs-top", &key)))
         .frame(egui::Frame::new().inner_margin(egui::Margin {
@@ -263,6 +265,7 @@ pub fn show(ui: &mut Ui, tab: &mut LoreTab, snap: &LoreSnapshot, shared: &mut Sh
         commit_limit,
         &mut tab.state.layout.commit_height,
     );
+    super::unmergeable::strip(ui, tab, snap, shared);
 
     let mut events: Vec<(Side, Ev)> = Vec::new();
     let lists_id = Id::new(("fs-lists", &key));
@@ -353,6 +356,7 @@ fn lists(
     let key = tab.path.clone();
     let dnd_scope = Id::new(("fs-dnd", &key));
     let lock = |path: &str| lock_mark(snap, path);
+    let rules = tab.files.rules.map.clone();
 
     let one = |ui: &mut Ui, st: &mut FilesState, side: Side, out: &mut Vec<(Side, Ev)>| {
         let zone = ui.max_rect();
@@ -384,7 +388,10 @@ fn lists(
             dnd_scope,
             has_diff_tool: false,
             row_pad,
-            lore: Some(&lock),
+            lore: Some(LoreMarks {
+                lock: &lock,
+                rules: &rules,
+            }),
         };
         list::show(ui, &mut l.list, &ctx, &mut evs);
         out.extend(evs.into_iter().map(|e| (side, e)));
@@ -508,6 +515,7 @@ fn handle(ui: &Ui, tab: &mut LoreTab, snap: &LoreSnapshot, side: Side, ev: Ev) {
         )),
         Ev::Lock(paths) => dialogs::lock(&tab.session, paths),
         Ev::Unlock(paths) => dialogs::ask_unlock(tab, snap, paths),
+        Ev::Unmergeable(paths, d) => super::unmergeable::decide(&tab.session, paths, d),
         // Keyboard shortcuts of git-only actions.
         Ev::History(_) | Ev::Blame(_) => {
             tab.info("File history and blame are not available for Lore repositories yet.")

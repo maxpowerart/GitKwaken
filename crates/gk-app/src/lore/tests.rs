@@ -120,6 +120,16 @@ fn tab_with(root: &Path, snap: LoreSnapshot) -> LoreTab {
 
 /// With more configuration of the working copy.
 fn tab_on(root: &Path, snap: LoreSnapshot, more: &str) -> LoreTab {
+    tab_ruled(root, snap, more, Default::default())
+}
+
+/// With files that cannot be merged.
+pub(super) fn tab_ruled(
+    root: &Path,
+    snap: LoreSnapshot,
+    more: &str,
+    rules: gk_lore::MergeRules,
+) -> LoreTab {
     std::fs::create_dir_all(root.join(".lore")).unwrap();
     std::fs::write(
         root.join(".lore/config.toml"),
@@ -141,17 +151,17 @@ fn tab_on(root: &Path, snap: LoreSnapshot, more: &str) -> LoreTab {
         ],
     };
     let repo = LoreRepo::open(root).unwrap();
-    LoreTab::with_session(LoreSession::fixed(repo, snap, details))
+    LoreTab::with_session(LoreSession::fixed(repo, snap, details, rules))
 }
 
 pub fn sample_tab(root: &Path) -> LoreTab {
     tab_with(root, sample_snapshot())
 }
 
-struct Ui {
+pub(super) struct Ui {
     ctx: egui::Context,
     settings: gk_settings::Settings,
-    root: PathBuf,
+    pub(super) root: PathBuf,
 }
 
 impl Drop for Ui {
@@ -169,7 +179,7 @@ fn texts(s: &egui::Shape, out: &mut Vec<String>) {
 }
 
 impl Ui {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         Self {
             ctx: egui::Context::default(),
             settings: Default::default(),
@@ -190,7 +200,7 @@ impl Ui {
     }
 
     /// Everything painted in the last of a few frames, one text per line.
-    fn frames(&mut self, tab: &mut LoreTab) -> String {
+    pub(super) fn frames(&mut self, tab: &mut LoreTab) -> String {
         self.painted(&mut |ui, shared| tab.show(ui, shared))
     }
 
@@ -225,7 +235,7 @@ impl Ui {
     }
 }
 
-fn has(text: &str, parts: &[&str]) {
+pub(super) fn has(text: &str, parts: &[&str]) {
     for p in parts {
         assert!(text.contains(p), "missing {p:?} in:\n{text}");
     }
