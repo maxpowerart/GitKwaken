@@ -2486,7 +2486,7 @@ dependencies = [
 
 [[package]]
 name = "gk-app"
-version = "1.0.5"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "egui",
@@ -2514,7 +2514,7 @@ dependencies = [
 
 [[package]]
 name = "gk-askpass"
-version = "1.0.5"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "getrandom 0.3.4",
@@ -2523,7 +2523,7 @@ dependencies = [
 
 [[package]]
 name = "gk-bench"
-version = "1.0.5"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "bstr",
@@ -2541,7 +2541,7 @@ dependencies = [
 
 [[package]]
 name = "gk-cli"
-version = "1.0.5"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "bstr",
@@ -2552,7 +2552,7 @@ dependencies = [
 
 [[package]]
 name = "gk-core"
-version = "1.0.5"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "bstr",
@@ -2577,7 +2577,7 @@ dependencies = [
 
 [[package]]
 name = "gk-diff"
-version = "1.0.5"
+version = "1.1.0"
 dependencies = [
  "bstr",
  "imara-diff",
@@ -2585,7 +2585,7 @@ dependencies = [
 
 [[package]]
 name = "gk-dx11"
-version = "1.0.5"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "eframe",
@@ -2600,11 +2600,11 @@ dependencies = [
 
 [[package]]
 name = "gk-graph"
-version = "1.0.5"
+version = "1.1.0"
 
 [[package]]
 name = "gk-lore"
-version = "1.0.5"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -2623,7 +2623,7 @@ dependencies = [
 
 [[package]]
 name = "gk-settings"
-version = "1.0.5"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "directories",
@@ -2636,7 +2636,7 @@ dependencies = [
 
 [[package]]
 name = "gk-status"
-version = "1.0.5"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "bstr",
@@ -2651,7 +2651,7 @@ dependencies = [
 
 [[package]]
 name = "gk-update"
-version = "1.0.5"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "flate2",
