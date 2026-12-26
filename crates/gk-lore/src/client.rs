@@ -3,7 +3,7 @@
 use crate::event::{self, Event, code};
 use crate::model::{
     Branch, CopyPlan, Files, Instance, Lock, Notice, Revision, RevisionDetails, StatusInfo,
-    TreeNode, conflicts, has_conflicts, patch_of, user_names,
+    TreeNode, conflicts, has_conflicts, hash_or_none, patch_of, user_names,
 };
 use crate::tool;
 use crate::unmergeable::{self, MergeRules};
@@ -306,6 +306,11 @@ pub struct Lore {
     stop: CancelToken,
 }
 
+/// A Lore server answers `branch list` for everybody from one read of its
+/// store for this long (`branch_list_share_window_millis`, one second unless
+/// configured), so a list can miss what was pushed just before.
+pub const LIST_SHARED: Duration = Duration::from_secs(1);
+
 pub type OnEvent<'a> = &'a mut (dyn FnMut(&Event) + Send);
 
 impl Lore {
@@ -502,6 +507,7 @@ impl Lore {
         RevisionDetails::from_events(&ev).ok_or_else(|| self.unreadable("revision info"))
     }
 
+    /// With `remote` those of the server, as of up to [`LIST_SHARED`] ago.
     pub fn branches(&self, remote: bool) -> Result<Vec<Branch>> {
         let args: &[&str] = if remote {
             &["branch", "list", "--remote"]
@@ -509,6 +515,16 @@ impl Lore {
             &["branch", "list"]
         };
         Ok(Branch::from_events(&self.read(args)?))
+    }
+
+    /// The newest revision of a branch on the server, as of now; `None` when
+    /// it has no such branch.
+    pub fn server_latest(&self, branch: &str) -> Result<Option<String>> {
+        let ev = self.read(&["--remote", "branch", "info", "--", branch])?;
+        Ok(ev
+            .iter()
+            .find(|e| e.is("branchInfo"))
+            .and_then(|e| hash_or_none(e.str("latestRemote"))))
     }
 
     /// The working copy's `path` against its revision, or two revisions.

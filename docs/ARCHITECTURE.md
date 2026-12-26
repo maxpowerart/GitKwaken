@@ -209,6 +209,10 @@ opened; `.git` wins.
   `revision restore` commits and pushes in one step, so its dialog checks first that the branch is
   the same here and on the server. `revision amend` is offered only for the newest revision while
   it is not on the server.
+- A server answers `branch list` for everybody from one read of its store for a second
+  (`gk_lore::client::LIST_SHARED`), so a list can miss what was pushed just before. The session
+  reads the branches once more after that time, and `Lore::amend` asks for single branches with
+  `branch info`, which is always current.
 - Lore keeps no state of a bisect: it only goes to the middle of a range. The range lives in the
   tab (`lore/revision_ops.rs`) and is gone with it.
 - Nothing is committed on top of missing tracked folders

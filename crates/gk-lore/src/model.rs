@@ -505,6 +505,7 @@ pub struct CopyPlan {
     /// The files share their data blocks with the source.
     pub shares: bool,
     pub filesystem: String,
+    /// What a full copy writes. This and the next two are 0 when it shares.
     pub size: u64,
     pub files: u64,
     /// Free space on the target volume.

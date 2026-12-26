@@ -14,7 +14,7 @@
 
 use crate::client::{Lore, LoreError, Side};
 use crate::event::Event;
-use crate::model::{Action, Files, Revision, RevisionDetails, RevisionFile, StatusInfo};
+use crate::model::{Action, Branch, Files, Revision, RevisionDetails, RevisionFile, StatusInfo};
 use anyhow::{Result, anyhow, ensure};
 use gk_cli::CancelToken;
 use std::path::{Path, PathBuf};
@@ -442,13 +442,28 @@ impl Lore {
         let server = self.server_status("Only it can tell whether this revision is pushed.")?;
         let pushed = server.remote_branch_exists && !server.local_ahead
             || self.revision(&head)?.branch_id != info.branch_id
-            || self
-                .branches(true)?
-                .iter()
-                .any(|b| b.latest.as_deref() == Some(&head));
+            || self.ends_a_server_branch(&head)?;
         ensure!(!pushed, "This revision is on the server already.");
         self.run(&["revision", "amend", "--", message], c, e)
             .map(drop)
+    }
+
+    /// Whether a branch on the server ends at `revision`. The server may
+    /// answer with a list from before the last push (see
+    /// [`crate::client::LIST_SHARED`]), so the branches that end there in this
+    /// copy, which is where a push would have come from, are asked for one by
+    /// one.
+    fn ends_a_server_branch(&self, revision: &str) -> Result<bool> {
+        let ends = |b: &Branch| b.latest.as_deref() == Some(revision);
+        if self.branches(true)?.iter().any(ends) {
+            return Ok(true);
+        }
+        for b in self.branches(false)?.iter().filter(|b| ends(b)) {
+            if self.server_latest(&b.name)?.as_deref() == Some(revision) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Goes to the revision in the middle between `good`, which does not have

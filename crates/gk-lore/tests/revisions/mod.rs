@@ -206,6 +206,8 @@ fn restore_amend_and_bisect() {
     // A new branch on the server that ends at it.
     alice.create_branch("copy", &c, no).unwrap();
     assert!(alice.amend("x", &c, no).is_err(), "made on main");
+    // The server answers for a second with what it listed here.
+    assert_eq!(alice.branches(true).unwrap().len(), 1);
     alice.push(&c, no).unwrap();
     alice.switch_branch("main", &c, no).unwrap();
     assert!(alice.amend("x", &c, no).is_err(), "pushed with a branch");

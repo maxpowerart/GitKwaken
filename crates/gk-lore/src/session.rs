@@ -17,7 +17,7 @@
 //! skipped.
 
 use crate::branches::Protection;
-use crate::client::{DiffOptions, Lore, LoreError};
+use crate::client::{DiffOptions, LIST_SHARED, Lore, LoreError};
 use crate::event::{self, Event};
 use crate::model::{Action, Branch, Files, Lock, Notice, Revision, RevisionDetails, StatusInfo};
 use crate::repo::LoreRepo;
@@ -1105,14 +1105,33 @@ fn name_authors(i: &Shared) {
 
 fn remote_loop(i: &Shared, rx: &Receiver<()>) {
     let mut protection = Protection::default();
+    // When to look at the branches once more.
+    let mut again: Option<Instant> = None;
     loop {
+        if let Some(t) = again.take() {
+            match rx.recv_timeout(t.saturating_duration_since(Instant::now())) {
+                Err(RecvTimeoutError::Disconnected) => return,
+                Err(RecvTimeoutError::Timeout) => {
+                    list_again(i);
+                    continue;
+                }
+                // Asked for everything meanwhile: do that right away.
+                Ok(()) => {
+                    let _ = i.remote_tx.send(());
+                }
+            }
+        }
         let every = *i.remote_every.lock();
+        let mut asked = true;
         let _ = match every {
             Some(d) => match rx.recv_timeout(d) {
                 Err(RecvTimeoutError::Disconnected) => return,
                 // The server says when there is something new.
                 Err(RecvTimeoutError::Timeout) if i.snap.read().live => continue,
-                _ => Ok(()),
+                r => {
+                    asked = r.is_ok();
+                    Ok(())
+                }
             },
             None => rx.recv(),
         };
@@ -1142,6 +1161,11 @@ fn remote_loop(i: &Shared, rx: &Receiver<()>) {
             let s = i.snap.read();
             (s.remote.clone(), s.info.branch.clone())
         };
+        // Something may have changed on the server just now, which its list of
+        // branches does not have to show yet, and nothing would tell later.
+        if remote.online() && asked {
+            again = Some(Instant::now() + LIST_SHARED);
+        }
         if remote.online() && !i.closed() {
             let changed = i.protection_changed.swap(false, Ordering::SeqCst);
             let lore = i.lore.stopped_by(&stop);
@@ -1155,6 +1179,21 @@ fn remote_loop(i: &Shared, rx: &Receiver<()>) {
                 i.update(|s| Arc::make_mut(&mut s.remote).protected = p);
             }
         }
+    }
+}
+
+/// Reads the server's branches only, and shows them when they are others.
+fn list_again(i: &Shared) {
+    if i.closed() {
+        return;
+    }
+    let stop = CancelToken::new();
+    *i.remote_stop.lock() = stop.clone();
+    if let Ok(b) = i.lore.stopped_by(&stop).branches(true)
+        && !stop.is_cancelled()
+        && i.snap.read().remote.branches != b
+    {
+        i.update(|s| Arc::make_mut(&mut s.remote).branches = b);
     }
 }
 

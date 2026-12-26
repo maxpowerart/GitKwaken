@@ -862,7 +862,13 @@ fn workspaces() {
     let two = server.path("two");
     let plan = cleo.plan_instance(&two).unwrap();
     assert!(!two.exists(), "a plan changes nothing");
-    assert!(plan.size > 0 && plan.files > 2 && plan.available > plan.size);
+    // Lore tells sizes only for a copy that writes every file.
+    if plan.shares {
+        assert_eq!((plan.size, plan.reason.as_str()), (0, ""));
+        assert!(!plan.filesystem.is_empty());
+    } else {
+        assert!(plan.size > 0 && plan.files > 2 && plan.available > plan.size);
+    }
     if let Some(shares) = gk_lore::volume::shares_blocks(&two) {
         assert_eq!(plan.shares, shares);
     }
@@ -944,6 +950,16 @@ fn news_from_the_server() {
     wait(&s, "lock", |s| (s.remote.locks.len() == 1).then_some(()));
     bob.unlock(&list(&["old name.txt"]), &c, no).unwrap();
     wait(&s, "unlock", |s| s.remote.locks.is_empty().then_some(()));
+    // Announced while the server still answers with an older list.
+    for n in ["one", "two"] {
+        bob.create_branch(n, &c, no).unwrap();
+        bob.branches(true).unwrap();
+        bob.push(&c, no).unwrap();
+        wait(&s, "a new branch", |s| {
+            s.remote.branches.iter().any(|b| b.name == n).then_some(())
+        });
+    }
+    bob.switch_branch("main", &c, no).unwrap();
 
     s.set_live(false);
     wait(&s, "switched off", |s| (!s.live).then_some(()));
