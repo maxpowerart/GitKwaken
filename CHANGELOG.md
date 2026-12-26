@@ -4,6 +4,13 @@ Each release's section is shown in GitKwaken's "update available" dialog and on 
 release page (the release workflow copies the `## <version>` section). Keep entries short and
 user-facing.
 
+## 1.1.1
+
+- Lore: the login no longer gets lost every hour while GitKwaken listens for news of the
+  server. It ended the listener at the very moment Lore was renewing the login.
+- Lore: revisions that are only on the server are shown faded in the history until a sync
+  brings them in, like commits that are not pulled in a git repository.
+
 ## 1.1.0
 
 - Lore repositories ([Epic Games' version control](https://github.com/EpicGames/lore)): open a

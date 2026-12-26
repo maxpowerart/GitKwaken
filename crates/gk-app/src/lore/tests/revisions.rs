@@ -1,6 +1,59 @@
 //! Pages of files and what is done with a revision of the history.
 
 use super::*;
+
+/// The color a text is painted in.
+fn color_of(s: &egui::Shape, text: &str) -> Option<egui::Color32> {
+    match s {
+        egui::Shape::Text(t) if t.galley.text() == text => {
+            Some(t.galley.job.sections[0].format.color)
+        }
+        egui::Shape::Vec(v) => v.iter().find_map(|s| color_of(s, text)),
+        _ => None,
+    }
+}
+
+#[test]
+fn revisions_only_on_the_server_are_faded() {
+    let mut ui = Ui::new("incoming");
+    let mut snap = sample_snapshot();
+    let theirs = |n: i64| Revision {
+        hash: hash(n + 100),
+        number: n,
+        message: format!("Theirs {n}"),
+        ..Default::default()
+    };
+    // Both sides have a #30.
+    snap.incoming = Arc::new(vec![theirs(31), theirs(30)]);
+    let mut tab = tab_with(&ui.root.clone(), snap.clone());
+    tab.view = LoreView::History;
+    let t = ui.frames(&mut tab);
+    let at = |s: &str| t.find(s).unwrap_or_else(|| panic!("{s} in:\n{t}"));
+    assert!(at("Theirs 31") < at("Theirs 30") && at("Theirs 30") < at("Change 30"));
+    assert_eq!(tab.history.selected, Some(hash(30)), "the newest one here");
+
+    let mut colors = Vec::new();
+    ui.with(|ctx, shared| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1400.0, 900.0),
+            )),
+            ..Default::default()
+        };
+        let o = ctx.run_ui(input, |ui| tab.show(ui, shared));
+        colors = ["Theirs 31", "Change 28"]
+            .map(|t| o.shapes.iter().find_map(|s| color_of(&s.shape, t)).unwrap())
+            .to_vec();
+    });
+    let light = |c: egui::Color32| c.r() as u32 + c.g() as u32 + c.b() as u32;
+    assert!(light(colors[0]) < light(colors[1]), "{colors:?} on dark");
+
+    // It can be looked at, but the branch cannot be reset to it.
+    tab.history.selected = Some(hash(131));
+    history::ask_reset(&mut tab, &snap);
+    assert!(tab.dialog.is_none());
+}
 use crate::lore::pages::{self, FileAct, Page};
 use crate::lore::revision_ops::{self, Act, BisectAct, Ops, RevisionDialog};
 use gk_lore::{Apply, BisectStep, FileRevision};

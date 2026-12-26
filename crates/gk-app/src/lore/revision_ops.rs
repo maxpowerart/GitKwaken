@@ -352,8 +352,13 @@ pub fn menu(ui: &mut Ui, ops: &Ops, snap: &LoreSnapshot, r: &Revision) -> Option
     }
     entry(ui, "Select for comparison".into(), None, Act::Mark);
     ui.separator();
-    let mine = on_branch(snap);
-    let not_mine = "Only for the revisions of the branch you are on";
+    let incoming = snap.is_incoming(&r.hash);
+    let mine = on_branch(snap) && !incoming;
+    let not_mine = if incoming {
+        "This revision is only on the server: sync first"
+    } else {
+        "Only for the revisions of the branch you are on"
+    };
     let no = (!mine).then_some(not_mine);
     entry(ui, "Revert…".into(), no, Act::Apply(Apply::Revert));
     let no = mine.then_some("It is on this branch already: choose another branch above");
@@ -386,7 +391,7 @@ pub fn run(ctx: &Context, tab: &mut LoreTab, snap: &LoreSnapshot, act: Act) {
         .history
         .selected
         .as_ref()
-        .and_then(|h| snap.history.iter().find(|r| &r.hash == h))
+        .and_then(|h| snap.revision(h))
         .cloned()
     else {
         return;

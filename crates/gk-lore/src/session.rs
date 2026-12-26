@@ -51,7 +51,13 @@ const OP_GRACE: Duration = Duration::from_millis(40);
 
 /// How long one listener runs. A lost connection is not always noticed, so
 /// it is made anew from time to time.
-const LISTEN_TIME: Duration = Duration::from_secs(1800);
+///
+/// While it listens, lore looks every minute whether the login has to be
+/// renewed. It takes the refresh token, which works once, out of its store
+/// for that, so a listener that ends at that moment loses the login. Hence
+/// the odd half minute: it must not end when lore looks.
+const LISTEN_TIME: Duration = Duration::from_secs(1830);
+const _: () = assert!(LISTEN_TIME.as_secs() % 60 == 30);
 
 /// First and longest pause before listening again after a failure.
 const LISTEN_AGAIN: (Duration, Duration) = (Duration::from_secs(2), Duration::from_secs(60));
@@ -131,6 +137,9 @@ pub struct LoreSnapshot {
     /// Older revisions exist.
     pub history_more: bool,
     pub history_error: Option<String>,
+    /// Revisions of the shown branch that only the server has, newest first:
+    /// a sync brings them in.
+    pub incoming: Arc<Vec<Revision>>,
     pub remote: Arc<RemoteInfo>,
     pub remote_loading: bool,
     /// The server reports pushes and locks as they happen.
@@ -161,6 +170,18 @@ impl LoreSnapshot {
     /// A merge, revert or cherry-pick waits for its commit.
     pub fn unfinished(&self) -> bool {
         self.info.merging() || self.files.applying()
+    }
+
+    /// A revision of the list, here or only on the server.
+    pub fn revision(&self, hash: &str) -> Option<&Revision> {
+        self.history
+            .iter()
+            .chain(self.incoming.iter())
+            .find(|r| r.hash == hash)
+    }
+
+    pub fn is_incoming(&self, hash: &str) -> bool {
+        self.incoming.iter().any(|r| r.hash == hash)
     }
 
     /// The branch has newer local revisions than the working copy: the
@@ -295,6 +316,61 @@ fn merge_key(snap: &LoreSnapshot) -> MergeKey {
     )
 }
 
+/// The server's revisions to look for: of which branch, its newest one there,
+/// the newest one here, and how many.
+#[derive(Clone, PartialEq)]
+struct IncomingKey {
+    branch: String,
+    server: String,
+    here: Option<String>,
+    limit: usize,
+}
+
+/// What `snap` lacks, if anything.
+fn incoming_key(s: &LoreSnapshot) -> Option<IncomingKey> {
+    let q = &s.history_query;
+    if q.remote {
+        return None;
+    }
+    let branch = q.branch.as_ref().unwrap_or(&s.info.branch);
+    let server = s
+        .remote
+        .branches
+        .iter()
+        .find(|b| b.name == *branch)?
+        .latest
+        .clone()?;
+    // Lore compares the current branch itself.
+    let behind = *branch != s.info.branch
+        || s.remote
+            .status
+            .as_ref()
+            .is_none_or(|r| r.remote_ahead || r.branch != *branch);
+    (behind && !is_here(&s.history, &server)).then(|| IncomingKey {
+        branch: branch.clone(),
+        server,
+        here: s.history.first().map(|r| r.hash.clone()),
+        limit: q.limit,
+    })
+}
+
+/// In the list, or merged into a revision of it.
+fn is_here(history: &[Revision], hash: &str) -> bool {
+    history
+        .iter()
+        .any(|r| r.hash == hash || r.parents.iter().any(|p| p == hash))
+}
+
+/// The part of the server's history that is not here.
+fn only_there(server: Vec<Revision>, here: &[Revision], more_here: bool) -> Vec<Revision> {
+    // Older than the loaded part: may well be here.
+    let oldest = here.last().filter(|_| more_here).map_or(0, |r| r.number);
+    server
+        .into_iter()
+        .take_while(|r| !is_here(here, &r.hash) && r.number >= oldest)
+        .collect()
+}
+
 struct Slot<K, V> {
     key: Option<K>,
     value: Option<Load<V>>,
@@ -330,6 +406,8 @@ struct Shared {
     /// The operation behind [`LoreSnapshot::waits_for_login`].
     parked: Mutex<Option<OpJob>>,
     query: Mutex<HistoryQuery>,
+    /// What [`LoreSnapshot::incoming`] was read for.
+    incoming: Mutex<Option<IncomingKey>>,
     /// Pause between automatic server checks; `None` = only on request.
     remote_every: Mutex<Option<Duration>>,
     diff: Mutex<Slot<(LoreTarget, u64, DiffOptions), FileDiff>>,
@@ -525,6 +603,7 @@ impl LoreSession {
             op_tx,
             parked: Mutex::new(None),
             query: Mutex::new(query),
+            incoming: Mutex::default(),
             remote_every: Mutex::new(remote_every),
             diff: Mutex::default(),
             details: Mutex::default(),
@@ -604,6 +683,7 @@ impl LoreSession {
             // Other revisions: don't show the old ones under the new name.
             if s.history_query.branch != q.branch || s.history_query.remote != q.remote {
                 s.history = Arc::default();
+                s.incoming = Arc::default();
                 s.history_more = false;
             }
             s.history_query = q;
@@ -974,7 +1054,7 @@ fn read_version(i: &Shared) -> bool {
     }
 }
 
-fn local_loop(i: &Shared, rx: &Receiver<Refresh>) {
+fn local_loop(i: &Arc<Shared>, rx: &Receiver<Refresh>) {
     // What lore already knows appears at once; the scan of a large working
     // copy follows.
     if read_version(i)
@@ -1033,6 +1113,7 @@ fn local_loop(i: &Shared, rx: &Receiver<Refresh>) {
         }
         if r.history || moved || shown.as_ref().is_some_and(|(s, _)| *s != q) {
             load_history(i, &q);
+            load_incoming(i);
             shown = Some((q, head));
         }
     }
@@ -1069,7 +1150,11 @@ fn load_history(i: &Shared, q: &HistoryQuery) {
         s.history_loading = false;
         match r {
             Ok(h) => {
-                s.history_more = h.len() >= q.limit;
+                if s.incoming.iter().any(|r| is_here(&h, &r.hash)) {
+                    let left = only_there(s.incoming.to_vec(), &h, false);
+                    s.incoming = Arc::new(left);
+                }
+                s.history_more = h.len().max(s.incoming.len()) >= q.limit;
                 s.history = Arc::new(h);
                 s.history_error = None;
             }
@@ -1077,6 +1162,55 @@ fn load_history(i: &Shared, q: &HistoryQuery) {
         }
     });
     name_authors(i);
+}
+
+/// Finds the revisions of the shown branch that only the server has. In a
+/// thread of its own: the server may take its time.
+fn load_incoming(i: &Arc<Shared>) {
+    let (key, online) = {
+        let s = i.snap.read();
+        // Asked again when the history is there.
+        if s.history_loading {
+            return;
+        }
+        (incoming_key(&s), s.remote.online())
+    };
+    let clear = {
+        let mut cur = i.incoming.lock();
+        // Without the server, what it said last stays.
+        if *cur == key || key.is_some() && !online {
+            return;
+        }
+        let branch = |k: &Option<IncomingKey>| k.as_ref().map(|k| k.branch.clone());
+        let clear = branch(&cur) != branch(&key);
+        *cur = key.clone();
+        clear
+    };
+    if clear && !i.snap.read().incoming.is_empty() {
+        i.update(|s| s.incoming = Arc::default());
+    }
+    let Some(key) = key else { return };
+    let i = i.clone();
+    spawn("gk-lore-incoming", move || {
+        let r = i.lore.history(Some(&key.branch), true, key.limit);
+        let mut cur = i.incoming.lock();
+        if i.closed() || cur.as_ref() != Some(&key) {
+            return;
+        }
+        match r {
+            Ok(h) => i.update(|s| {
+                let all = h.len();
+                let new = only_there(h, &s.history, s.history_more);
+                // Even more of them: "load more" gets those, too.
+                s.history_more |= new.len() == all && all >= key.limit;
+                s.incoming = Arc::new(new);
+            }),
+            // The next answer of the server tries again.
+            Err(_) => *cur = None,
+        }
+        drop(cur);
+        name_authors(&i);
+    });
 }
 
 /// Servers with login record user ids: finds out the names behind them.
@@ -1090,6 +1224,7 @@ fn name_authors(i: &Shared) {
         let mut ids: Vec<String> = s
             .history
             .iter()
+            .chain(s.incoming.iter())
             .map(|r| r.author.clone())
             .filter(|a| !a.is_empty() && !known.contains_key(a))
             .collect();
@@ -1103,7 +1238,7 @@ fn name_authors(i: &Shared) {
     }
 }
 
-fn remote_loop(i: &Shared, rx: &Receiver<()>) {
+fn remote_loop(i: &Arc<Shared>, rx: &Receiver<()>) {
     let mut protection = Protection::default();
     // When to look at the branches once more.
     let mut again: Option<Instant> = None;
@@ -1113,6 +1248,7 @@ fn remote_loop(i: &Shared, rx: &Receiver<()>) {
                 Err(RecvTimeoutError::Disconnected) => return,
                 Err(RecvTimeoutError::Timeout) => {
                     list_again(i);
+                    load_incoming(i);
                     continue;
                 }
                 // Asked for everything meanwhile: do that right away.
@@ -1157,6 +1293,7 @@ fn remote_loop(i: &Shared, rx: &Receiver<()>) {
         });
         let _ = i.live_tx.send(());
         name_authors(i);
+        load_incoming(i);
         let (remote, current) = {
             let s = i.snap.read();
             (s.remote.clone(), s.info.branch.clone())
@@ -1369,6 +1506,37 @@ mod tests {
         assert_eq!(snap(3, 3, true, true, true).ahead_behind(), Some((1, 1)));
         assert_eq!(snap(3, 0, false, false, false).ahead_behind(), Some((3, 0)));
         assert_eq!(LoreSnapshot::default().ahead_behind(), None);
+    }
+
+    #[test]
+    fn revisions_only_the_server_has() {
+        let rev = |hash: &str, number, parents: &[&str]| Revision {
+            hash: hash.into(),
+            number,
+            parents: parents.iter().map(|p| p.to_string()).collect(),
+            ..Default::default()
+        };
+        let there = || {
+            vec![
+                rev("s4", 4, &["s3"]),
+                rev("s3", 3, &["b"]),
+                rev("b", 2, &["a"]),
+                rev("a", 1, &[]),
+            ]
+        };
+        let names = |v: Vec<Revision>| v.into_iter().map(|r| r.hash).collect::<Vec<_>>();
+        let base = [rev("b", 2, &["a"]), rev("a", 1, &[])];
+        assert_eq!(names(only_there(there(), &base, false)), ["s4", "s3"]);
+        // Both sides went on.
+        let mut here = vec![rev("m3", 3, &["b"])];
+        here.extend(base.clone());
+        assert_eq!(names(only_there(there(), &here, false)), ["s4", "s3"]);
+        // Merged here, not pushed: the list follows the own side.
+        here.insert(0, rev("m4", 5, &["m3", "s4"]));
+        assert!(only_there(there(), &here, false).is_empty());
+        // The server is behind the loaded part.
+        let new = [rev("n9", 9, &["n8"]), rev("n8", 8, &["n7"])];
+        assert!(only_there(there(), &new, true).is_empty());
     }
 
     #[test]
